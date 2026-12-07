@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Electron / Frontend
+node_modules/
+desktop/dist/
+desktop/out/
+desktop/frontend/dist/
+desktop/frontend/.vite/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local secrets & temp artifacts
+.env
+.env.local
+android_screenshot.png
+*.tmp
