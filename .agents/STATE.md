@@ -8,7 +8,7 @@
 
 ## 1. 环境与基础设施状态
 - **项目名称**：`Xore`
-- **GitHub MCP**：已连接并绑定 `origin` → `https://github.com/immorlizee/Xore.git`（已合入远端 `LICENSE` 并完成 `main` 同步，每小时定时同步脚本生效）。
+- **GitHub MCP**：已连接，本地已绑定 `origin` → `https://github.com/immorlizee/Xore.git` 并合入远端 `LICENSE`（首次需在用户交互终端执行一次 `git push -u origin main` 完成 Windows Git 凭据管理器浏览器授权，随后每小时定时同步脚本自动生效）。
 - **Gitee MCP**：已连接并已创建私有仓库 `https://gitee.com/immorlizee/Xore.git`（已绑定为 `gitee` 远程；仅重大里程碑手动运行 `scripts/backup-gitee.ps1`）。
 - **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`），ADB 在线、前台包名实时提取（`get_foreground_package`）及 `com.mobilerun.portal` 无障碍状态实测全绿（`installed=True, accessibility_enabled=True, running=True`）。
 - **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，`pytest backend/tests` **24/24** 全部通过。
