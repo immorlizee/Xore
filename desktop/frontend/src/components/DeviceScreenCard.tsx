@@ -1,0 +1,322 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  Circle,
+  Maximize2,
+  Smartphone,
+  Square,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import type { ActionEvent, DeviceInfo, ScrcpyConfig } from "../types/api";
+import { toWsUrl } from "../lib/api";
+import { ActionOverlay } from "./ActionOverlay";
+
+interface DeviceScreenCardProps {
+  slotIndex: number;
+  device: DeviceInfo;
+  backendUrl: string;
+  scrcpyConfig: ScrcpyConfig;
+  selected: boolean;
+  onSelect: (serial: string) => void;
+  onActionEvent: (event: ActionEvent) => void;
+}
+
+function parseRes(res: string | null): { w: number; h: number } {
+  if (!res) return { w: 1080, h: 2400 };
+  const [w, h] = res.toLowerCase().split("x").map(Number);
+  return w > 0 && h > 0 ? { w, h } : { w: 1080, h: 2400 };
+}
+
+/**
+ * Map a pointer event on an `object-contain` <img> to exact Android device coordinates.
+ */
+function mapPointerToDevice(
+  e: React.PointerEvent<HTMLDivElement>,
+  img: HTMLImageElement,
+  deviceW: number,
+  deviceH: number,
+): { x: number; y: number } | null {
+  const rect = img.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  const natW = img.naturalWidth || deviceW;
+  const natH = img.naturalHeight || deviceH;
+  const imgAspect = natW / natH;
+  const boxAspect = rect.width / rect.height;
+
+  let renderW = rect.width;
+  let renderH = rect.height;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (boxAspect > imgAspect) {
+    renderH = rect.height;
+    renderW = renderH * imgAspect;
+    offsetX = (rect.width - renderW) / 2;
+  } else {
+    renderW = rect.width;
+    renderH = renderW / imgAspect;
+    offsetY = (rect.height - renderH) / 2;
+  }
+
+  const localX = e.clientX - rect.left - offsetX;
+  const localY = e.clientY - rect.top - offsetY;
+  if (localX < 0 || localX > renderW || localY < 0 || localY > renderH) {
+    return null;
+  }
+
+  return {
+    x: Math.round((localX / renderW) * deviceW),
+    y: Math.round((localY / renderH) * deviceH),
+  };
+}
+
+export function DeviceScreenCard({
+  slotIndex,
+  device,
+  backendUrl,
+  scrcpyConfig,
+  selected,
+  onSelect,
+  onActionEvent,
+}: DeviceScreenCardProps) {
+  const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  const [streamConnected, setStreamConnected] = useState(false);
+  const [activeEvent, setActiveEvent] = useState<ActionEvent | null>(null);
+  const screenWsRef = useRef<WebSocket | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const lastBlobUrlRef = useRef<string | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  // Connect to live screen WebSocket
+  useEffect(() => {
+    if (device.state !== "device") return;
+    const targetFps = scrcpyConfig.max_fps > 0 ? Math.min(scrcpyConfig.max_fps, 15) : 8;
+    const ws = new WebSocket(
+      toWsUrl(backendUrl, `/api/v1/ws/screen/${encodeURIComponent(device.serial)}?fps=${targetFps}`),
+    );
+    ws.binaryType = "blob";
+    screenWsRef.current = ws;
+
+    ws.onopen = () => setStreamConnected(true);
+    ws.onclose = () => setStreamConnected(false);
+    ws.onerror = () => setStreamConnected(false);
+    ws.onmessage = (evt) => {
+      if (evt.data instanceof Blob) {
+        const nextUrl = URL.createObjectURL(evt.data);
+        if (lastBlobUrlRef.current) {
+          URL.revokeObjectURL(lastBlobUrlRef.current);
+        }
+        lastBlobUrlRef.current = nextUrl;
+        setFrameUrl(nextUrl);
+      }
+    };
+
+    return () => {
+      ws.close();
+      screenWsRef.current = null;
+      if (lastBlobUrlRef.current) {
+        URL.revokeObjectURL(lastBlobUrlRef.current);
+        lastBlobUrlRef.current = null;
+      }
+    };
+  }, [backendUrl, device.serial, device.state, scrcpyConfig.max_fps]);
+
+  // Connect to AI ActionEvent WebSocket
+  useEffect(() => {
+    if (device.state !== "device") return;
+    const ws = new WebSocket(
+      toWsUrl(backendUrl, `/api/v1/ws/actions/${encodeURIComponent(device.serial)}`),
+    );
+    let clearTimer: number | null = null;
+
+    ws.onmessage = (evt) => {
+      try {
+        const parsed = JSON.parse(evt.data as string) as ActionEvent;
+        setActiveEvent(parsed);
+        onActionEvent(parsed);
+        if (clearTimer) window.clearTimeout(clearTimer);
+        clearTimer = window.setTimeout(() => setActiveEvent(null), 1800);
+      } catch {
+        // ignore malformed payload
+      }
+    };
+
+    return () => {
+      if (clearTimer) window.clearTimeout(clearTimer);
+      ws.close();
+    };
+  }, [backendUrl, device.serial, device.state, onActionEvent]);
+
+  const sendControl = (payload: Record<string, unknown>) => {
+    const ws = screenWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    onSelect(device.serial);
+    const img = imgRef.current;
+    if (!img) return;
+    const { w, h } = parseRes(device.resolution);
+    const pt = mapPointerToDevice(e, img, w, h);
+    if (!pt) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = { ...pt, time: Date.now() };
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    dragStartRef.current = null;
+    if (!start) return;
+
+    const img = imgRef.current;
+    if (!img) return;
+    const { w, h } = parseRes(device.resolution);
+    const end = mapPointerToDevice(e, img, w, h) ?? { x: start.x, y: start.y };
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+
+    if (dist < 24) {
+      sendControl({ type: "tap", x: end.x, y: end.y });
+    } else {
+      const durationMs = Math.max(120, Math.min(1200, Date.now() - start.time));
+      sendControl({
+        type: "swipe",
+        x1: start.x,
+        y1: start.y,
+        x2: end.x,
+        y2: end.y,
+        duration_ms: durationMs,
+      });
+    }
+  };
+
+  return (
+    <div
+      onClick={() => onSelect(device.serial)}
+      className={`flex flex-col overflow-hidden rounded-xl border bg-white shadow-xs transition ${
+        selected
+          ? "border-blue-500 ring-2 ring-blue-100"
+          : "border-slate-200/80 hover:border-slate-300"
+      }`}
+    >
+      {/* Card Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+            分区 {slotIndex + 1}
+          </span>
+          <span className="truncate text-xs font-semibold text-slate-800">
+            {device.alias || device.model || device.serial}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+              streamConnected
+                ? "bg-emerald-50 text-emerald-700"
+                : "bg-amber-50 text-amber-700"
+            }`}
+          >
+            {streamConnected ? (
+              <>
+                <Wifi className="h-2.5 w-2.5" /> 投屏中
+              </>
+            ) : (
+              <>
+                <WifiOff className="h-2.5 w-2.5" /> 连接中
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            title="单机聚焦"
+            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Live Screen + Transparent Overlay (Full Phone Aspect Ratio, No Cropping) */}
+      <div
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          dragStartRef.current = null;
+        }}
+        className="relative flex h-[430px] w-full cursor-grab items-center justify-center bg-slate-950 select-none active:cursor-grabbing"
+      >
+        {frameUrl ? (
+          <img
+            ref={imgRef}
+            src={frameUrl}
+            alt={device.serial}
+            draggable={false}
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <div className="flex flex-col items-center gap-2 text-slate-400">
+            <Smartphone className="h-8 w-8 opacity-40" />
+            <span className="text-xs">正在加载真机画面...</span>
+          </div>
+        )}
+
+        <ActionOverlay resolution={device.resolution} activeEvent={activeEvent} />
+      </div>
+
+      {/* Virtual Android Navigation Bar */}
+      <div className="grid shrink-0 grid-cols-3 divide-x divide-slate-200/70 border-t border-slate-100 bg-slate-50/80 text-[11px] font-medium text-slate-600">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            sendControl({ type: "keyevent", keycode: 4 });
+          }}
+          title="返回上一步 (Back)"
+          className="flex items-center justify-center gap-1 py-2 hover:bg-slate-200/70 hover:text-slate-900"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+          <span>返回</span>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            sendControl({ type: "keyevent", keycode: 3 });
+          }}
+          title="返回主页 (Home)"
+          className="flex items-center justify-center gap-1 py-2 hover:bg-slate-200/70 hover:text-slate-900"
+        >
+          <Circle className="h-3 w-3" />
+          <span>主页</span>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            sendControl({ type: "keyevent", keycode: 187 });
+          }}
+          title="打开任务管理 (Recents)"
+          className="flex items-center justify-center gap-1 py-2 hover:bg-slate-200/70 hover:text-slate-900"
+        >
+          <Square className="h-3 w-3" />
+          <span>多任务</span>
+        </button>
+      </div>
+
+      {/* Bottom Status Strip */}
+      <div className="flex shrink-0 items-center justify-between border-t border-slate-100 bg-white px-3 py-1.5 text-[11px] text-slate-500">
+        <span className="truncate">
+          {activeEvent ? activeEvent.description : "支持点击与按住拖动滑动屏幕"}
+        </span>
+        <span className="shrink-0 font-mono text-[10px] text-slate-400">
+          {device.resolution || "—"}
+        </span>
+      </div>
+    </div>
+  );
+}
