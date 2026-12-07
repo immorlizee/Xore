@@ -5,6 +5,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Env:GIT_TERMINAL_PROMPT = "0"
+$Env:GCM_INTERACTIVE = "never"
 Set-Location $RepoPath
 
 if (-not (Test-Path ".git")) {

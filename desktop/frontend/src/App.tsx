@@ -746,69 +746,71 @@ export default function App() {
               </div>
             </div>
 
-            {/* 4-Column Multi-Device Grid */}
-            <div className="grid flex-1 grid-cols-2 gap-3 overflow-y-auto bg-[#F8FAFC] p-3 lg:grid-cols-4">
-              {pagedSlots.map(({ slotIndex, device }) =>
-                device ? (
-                  <DeviceScreenCard
-                    key={device.serial}
-                    slotIndex={slotIndex}
-                    device={device}
-                    backendUrl={backendUrl}
-                    scrcpyConfig={scrcpyConfig}
-                    selected={selectedSerial === device.serial}
-                    onSelect={setSelectedSerial}
-                    onActionEvent={handleActionEvent}
-                  />
-                ) : (
-                  <div
-                    key={`empty-${slotIndex}`}
-                    className="flex flex-col overflow-hidden rounded-xl border border-dashed border-slate-200 bg-white/70"
-                  >
-                    <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">
-                        分区 {slotIndex + 1}
-                      </span>
-                      <span className="text-[10px] text-slate-400">未连接</span>
+            {/* 4-Column Multi-Device Grid (Scrollable, Never Compresses Slot Size) */}
+            <div className="min-h-0 flex-1 overflow-auto bg-[#F8FAFC] p-3">
+              <div className="grid min-w-[1080px] grid-cols-4 items-start gap-3">
+                {pagedSlots.map(({ slotIndex, device }) =>
+                  device ? (
+                    <DeviceScreenCard
+                      key={device.serial}
+                      slotIndex={slotIndex}
+                      device={device}
+                      backendUrl={backendUrl}
+                      scrcpyConfig={scrcpyConfig}
+                      selected={selectedSerial === device.serial}
+                      onSelect={setSelectedSerial}
+                      onActionEvent={handleActionEvent}
+                    />
+                  ) : (
+                    <div
+                      key={`empty-${slotIndex}`}
+                      className="flex flex-col overflow-hidden rounded-xl border border-dashed border-slate-200 bg-white/70"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">
+                          分区 {slotIndex + 1}
+                        </span>
+                        <span className="text-[10px] text-slate-400">未连接</span>
+                      </div>
+                      <div className="flex h-[430px] flex-col items-center justify-center text-slate-400">
+                        <span className="text-xs">空闲分区</span>
+                        <span className="mt-1 text-[11px] text-slate-300">
+                          接入 USB 设备后自动填充
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 divide-x divide-slate-200/60 border-t border-slate-100 bg-slate-50/50 text-[11px] text-slate-300">
+                        <button
+                          type="button"
+                          disabled
+                          title="返回上一步 (Back)"
+                          className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                          <span>返回</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled
+                          title="返回主页 (Home)"
+                          className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
+                        >
+                          <Circle className="h-3 w-3" />
+                          <span>主页</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled
+                          title="打开任务管理 (Recents)"
+                          className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
+                        >
+                          <Square className="h-3 w-3" />
+                          <span>多任务</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex h-[430px] flex-col items-center justify-center text-slate-400">
-                      <span className="text-xs">空闲分区</span>
-                      <span className="mt-1 text-[11px] text-slate-300">
-                        接入 USB 设备后自动填充
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 divide-x divide-slate-200/60 border-t border-slate-100 bg-slate-50/50 text-[11px] text-slate-300">
-                      <button
-                        type="button"
-                        disabled
-                        title="返回上一步 (Back)"
-                        className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                        <span>返回</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled
-                        title="返回主页 (Home)"
-                        className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
-                      >
-                        <Circle className="h-3 w-3" />
-                        <span>主页</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled
-                        title="打开任务管理 (Recents)"
-                        className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
-                      >
-                        <Square className="h-3 w-3" />
-                        <span>多任务</span>
-                      </button>
-                    </div>
-                  </div>
-                ),
-              )}
+                  ),
+                )}
+              </div>
             </div>
           </main>
         </div>
