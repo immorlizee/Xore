@@ -9,11 +9,11 @@
 - **回复语言**：所有面向用户的回复统一使用**中文**。
 - **核心目标**：开发一款 Windows 桌面端软件（独立安装包 + 独立 UI，兼顾浏览器模式），通过电脑连接 AI 识别并操控 Android 手机（iOS 作为 V2 可选扩展）。
 - **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro`，product `lmi`，USB 调试已开启）。
-- **V1 核心技术栈**（严禁擅自引入 V2 范围内的高复杂度方案）：
+- **核心技术栈与已确认演进边界**（详细见 `docs/V2_REMOTE_VIRTUAL_OCR_PLAN.md`，已定稿 **1A / 2B / 3A / 4A**）：
   - **桌面壳与前端**：Electron（Electron Egg）+ React + TypeScript + Tailwind CSS + shadcn/ui + Lucide Icons
-  - **投屏与高亮**：Scrcpy 实时投屏 + 独立透明 Canvas/SVG AI 操作高亮叠加层
-  - **核心控制后端**：Python 3.12 + FastAPI（由 Electron 子进程托管，HTTP + WebSocket 通信）
-  - **AI 控制引擎**：V1 仅使用 **Mobilerun**（无障碍树优先 + 视觉补充）；**UI-TARS** 与 Go/Java 多语言动态加载仅预留接口边界，不提前实现。
+  - **投屏与控制通道（1A + 2B）**：双通道并存（统一 `TransportAdapter`）——Android 13+ / 无线锁屏场景采用 **Python 侧实现的 DD-Remote 虚拟屏协议 + 无线 ADB**，低版本或直连场景回退 **Scrcpy**；不引入 Go 二进制依赖；叠加独立透明 Canvas/SVG AI 操作高亮层。
+  - **组网配置（3A）**：内置 **Tailscale** 组网参数并**默认开启**（`tailscale.enabled = true`），未登录/未就绪时软降级，不阻塞局域网无线 ADB 与 USB 设备。
+  - **核心控制后端与 AI 识别漏斗（4A）**：Python 3.12 + FastAPI（由 Electron 子进程托管，HTTP + WebSocket 通信）；采用三级识别漏斗：**无障碍树 (Mobilerun) → 轻量 OCR 加速层 (RapidOCR-ONNX，支持文字直击与上下文注入) → VLM 视觉兜底 (Mobilerun Vision / UI-TARS)**。
 - **UI 设计基准**：参考 `docs/TECH_STACK_AND_DEV_PLAN.md` 第 3 节（浅色现代桌面工具风、顶部双栏、左侧三卡片控制栏、右侧 4 列多机位网格投屏区）。
 - **代码同步策略**：
   - **GitHub (`origin`)**：通过 `scripts/sync-github.ps1` 定时自动同步。
