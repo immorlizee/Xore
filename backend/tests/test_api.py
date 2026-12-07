@@ -46,3 +46,24 @@ def test_devices_endpoint_finds_primary_device() -> None:
     target = next(d for d in devices if d["serial"] == "c4afe37a")
     assert target["model"] == "Redmi_K30_Pro"
     assert target["resolution"] is not None
+
+
+def test_adb_input_text_quotes_shell_metacharacters(monkeypatch) -> None:
+    import subprocess
+
+    captured: list[list[str]] = []
+
+    def fake_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        captured.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    adb = ADBManager(adb_path="adb")
+    monkeypatch.setattr(adb, "_run", fake_run)
+
+    ok = adb.input_text("c4afe37a", "hello; id & $(whoami)\nworld")
+    assert ok is True
+    assert len(captured) == 1
+    text_arg = captured[0][-1]
+    assert text_arg.startswith("'") and text_arg.endswith("'")
+    assert "\n" not in text_arg
+    assert "%s" in text_arg

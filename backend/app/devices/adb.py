@@ -6,16 +6,25 @@ import re
 import shutil
 import subprocess
 
-from app.schemas.device import DeviceInfo, DeviceState, PortalStatus
+from app.devices.base import DeviceBridge
+from app.schemas.device import DeviceInfo, DevicePlatform, DeviceState, PortalStatus
 
 PORTAL_PACKAGE_CANDIDATES = (
+    "com.mobilerun.portal",
     "com.droidrun.portal",
     "ai.mobilerun.portal",
 )
 
+_FOREGROUND_PKG_RE = re.compile(
+    r"(?:mCurrentFocus|mFocusedApp|topResumedActivity|mResumedActivity)"
+    r"[^\n]*?\s([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/"
+)
 
-class ADBManager:
-    """Thin wrapper around the local `adb` CLI."""
+
+class ADBManager(DeviceBridge):
+    """Thin wrapper around the local `adb` CLI for Android devices."""
+
+    platform = DevicePlatform.ANDROID
 
     def __init__(self, adb_path: str | None = None, timeout: float = 8.0) -> None:
         self._adb_path = adb_path or shutil.which("adb") or "adb"
@@ -145,3 +154,75 @@ class ADBManager:
             running=running,
             detail="OK" if accessibility_enabled else "Accessibility service disabled",
         )
+
+    @staticmethod
+    def parse_foreground_package(dumpsys_output: str) -> str | None:
+        """Extract foreground Android package name from `dumpsys window` / `activity` output."""
+        match = _FOREGROUND_PKG_RE.search(dumpsys_output)
+        return match.group(1) if match else None
+
+    def get_foreground_package(self, serial: str) -> str | None:
+        out = self._run_device_shell(serial, ["dumpsys", "window", "windows"])
+        pkg = self.parse_foreground_package(out)
+        if pkg:
+            return pkg
+        act_out = self._run_device_shell(serial, ["dumpsys", "activity", "activities"])
+        return self.parse_foreground_package(act_out)
+
+    def get_screen_size(self, serial: str) -> tuple[int, int]:
+        """Return `(width, height)` for the device, defaulting to `(1080, 2400)` if unknown."""
+        size_out = self._run_device_shell(serial, ["wm", "size"])
+        match = re.search(r"(\d+)x(\d+)", size_out)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+        return 1080, 2400
+
+    def capture_screenshot_png(self, serial: str) -> bytes | None:
+        """Capture PNG screenshot bytes directly from `adb exec-out screencap -p`."""
+        try:
+            proc = subprocess.run(
+                [self._adb_path, "-s", serial, "exec-out", "screencap", "-p"],
+                capture_output=True,
+                timeout=self._timeout,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.startswith(b"\x89PNG"):
+                return proc.stdout
+        except OSError:
+            return None
+        except subprocess.TimeoutExpired:
+            return None
+        return None
+
+    def tap(self, serial: str, x: int, y: int) -> bool:
+        proc = self._run(["-s", serial, "shell", "input", "tap", str(x), str(y)])
+        return proc.returncode == 0
+
+    def swipe(
+        self, serial: str, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300
+    ) -> bool:
+        proc = self._run(
+            [
+                "-s",
+                serial,
+                "shell",
+                "input",
+                "swipe",
+                str(x1),
+                str(y1),
+                str(x2),
+                str(y2),
+                str(duration_ms),
+            ]
+        )
+        return proc.returncode == 0
+
+    def input_text(self, serial: str, text: str) -> bool:
+        sanitized = text.replace("\r", "").replace("\n", " ").replace(" ", "%s")
+        quoted = "'" + sanitized.replace("'", "'\"'\"'") + "'"
+        proc = self._run(["-s", serial, "shell", "input", "text", quoted])
+        return proc.returncode == 0
+
+    def keyevent(self, serial: str, keycode: str | int) -> bool:
+        proc = self._run(["-s", serial, "shell", "input", "keyevent", str(keycode)])
+        return proc.returncode == 0

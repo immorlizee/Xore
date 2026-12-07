@@ -30,3 +30,7 @@ class ControlEngine(ABC):
     @abstractmethod
     async def stop_task(self, task_id: str) -> bool:
         """Request graceful termination of a running task."""
+
+    async def send_hint(self, task_id: str, hint: str) -> bool:
+        """Inject a live human hint into a currently running task (optional override)."""
+        return False

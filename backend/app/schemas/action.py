@@ -16,6 +16,7 @@ class ActionType(StrEnum):
     KEYEVENT = "keyevent"
     WAIT = "wait"
     THINK = "think"
+    HINT = "hint"
     DONE = "done"
     ERROR = "error"
 
@@ -55,11 +56,37 @@ class TaskStatus(StrEnum):
     STOPPED = "stopped"
 
 
+class EngineMode(StrEnum):
+    MOBILERUN = "mobilerun"
+    UI_TARS = "ui_tars"
+    AUTO = "auto"
+
+
 class TaskRequest(BaseModel):
     device_serial: str
     instruction: str = Field(..., min_length=1, description="Natural language task instruction")
-    engine: str = Field(default="mobilerun", description="V1 only supports 'mobilerun'")
+    engine: EngineMode = Field(
+        default=EngineMode.MOBILERUN,
+        description="Engine mode: 'mobilerun', 'ui_tars', or 'auto' (serial fallback)",
+    )
     max_steps: int = Field(default=30, ge=1, le=200)
+    use_memory: bool = Field(
+        default=True,
+        description="Retrieve and inject historical ActionMemory before running",
+    )
+    prompt_override: str | None = Field(
+        default=None,
+        description="Internal enriched goal containing retrieved ActionMemory context",
+    )
+
+
+class TaskHintRequest(BaseModel):
+    hint: str = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+        description="Live human hint injected into a running task",
+    )
 
 
 class TaskResponse(BaseModel):
@@ -68,4 +95,13 @@ class TaskResponse(BaseModel):
     instruction: str
     engine: str
     status: TaskStatus
+    memory_hits: int = 0
     created_at: datetime
+
+
+class EngineStatusInfo(BaseModel):
+    engine: str
+    available: bool
+    provider: str | None = None
+    model: str | None = None
+    detail: str = ""

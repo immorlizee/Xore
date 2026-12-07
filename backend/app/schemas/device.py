@@ -8,6 +8,11 @@ from enum import StrEnum
 from pydantic import BaseModel, Field
 
 
+class DevicePlatform(StrEnum):
+    ANDROID = "android"
+    IOS = "ios"
+
+
 class DeviceState(StrEnum):
     ONLINE = "device"
     OFFLINE = "offline"
@@ -24,7 +29,8 @@ class PortalStatus(BaseModel):
 
 
 class DeviceInfo(BaseModel):
-    serial: str = Field(..., description="ADB serial number, e.g. c4afe37a")
+    serial: str = Field(..., description="Device serial / UDID, e.g. c4afe37a")
+    platform: DevicePlatform = Field(default=DevicePlatform.ANDROID)
     state: DeviceState = Field(default=DeviceState.UNKNOWN)
     model: str | None = Field(default=None, description="e.g. Redmi_K30_Pro")
     product: str | None = Field(default=None, description="e.g. lmi")

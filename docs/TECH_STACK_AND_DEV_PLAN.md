@@ -106,9 +106,10 @@ d:\workspace\Antigravity\
 4. Run end-to-end smoke tests on `c4afe37a`.
 
 ### Phase 4: V2 Expansion (Post-MVP)
-1. Add **UI-TARS** as a serial fallback engine behind `ControlEngine` when Mobilerun's accessibility tree fails.
-2. Evaluate iOS device support (WebDriverAgent / tidevice / Mobilerun iOS path).
-3. Optional browser-only mode serving the built `frontend/` directly from FastAPI.
+1. **Action Memory（操作记忆与经验沉淀）**：新增本地持久化 `ActionMemoryStore`，在任务成功（含人工提示纠偏）后沉淀 `(app_package, instruction) → 关键操作路径/控件特征`，下次执行同类任务前检索并注入引擎上下文（或 Mobilerun `app_cards`），大幅减少重复探索与大模型推理耗时。
+2. Add **UI-TARS** as a serial fallback engine behind `ControlEngine` when Mobilerun's accessibility tree fails.
+3. Evaluate iOS device support (WebDriverAgent / tidevice / Mobilerun iOS path).
+4. Optional browser-only mode serving the built `frontend/` directly from FastAPI.
 
 ---
 

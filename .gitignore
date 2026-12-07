@@ -32,3 +32,10 @@ Thumbs.db
 .env.local
 android_screenshot.png
 *.tmp
+*.tsbuildinfo
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+/docs.txt
+/微信图片_*.png
