@@ -2,7 +2,7 @@
 
 > **项目名称**：**Xore**（AI Phone Controller）
 > **最后更新时间**：2026-12-07
-> **当前阶段**：**Phase 4（V2 扩展）全面完成** → 四大模块（Action Memory + UI-TARS 串行兜底 + iOS 评估与桥接预留 + Browser-only 直连模式）及独立代码审查修复闭环全绿
+> **当前阶段**：**Phase B（DD-Remote 虚拟屏协议桥接 1A + 2B）已完成** → 统一 `TransportAdapter`（纯 Python 实现 DD-Remote 虚拟屏协议 + 无线 ADB `displayId` 协同，Android 13+ / 无线锁屏启用独立虚拟屏，低版本如 Android 11 `c4afe37a` 自动回退 Scrcpy/ADB 通道，兼容透明 Canvas/SVG 高亮层）与真机验证全绿（下一步：**Phase C — RapidOCR 加速层 4A**）
 
 ---
 
@@ -10,28 +10,33 @@
 - **项目名称**：`Xore`
 - **GitHub MCP**：已连接，本地已绑定 `origin` → `https://github.com/immorlizee/Xore.git` 并合入远端 `LICENSE`（首次需在用户交互终端执行一次 `git push -u origin main` 完成 Windows Git 凭据管理器浏览器授权，随后每小时定时同步脚本自动生效）。
 - **Gitee MCP**：已连接并已创建私有仓库 `https://gitee.com/immorlizee/Xore.git`（已绑定为 `gitee` 远程；仅重大里程碑手动运行 `scripts/backup-gitee.ps1`）。
-- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`），ADB 在线、前台包名实时提取（`get_foreground_package`）及 `com.mobilerun.portal` 无障碍状态实测全绿（`installed=True, accessibility_enabled=True, running=True`）。
-- **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，`pytest backend/tests` **24/24** 全部通过。
-- **前端与桌面端环境**：`desktop/frontend` 执行 `tsc -b && vite build` 0 错误通过，已产出 `desktop/frontend/dist` 供 Electron 与 FastAPI Browser-only 模式双栖复用。
+- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，实测局域网 Wi-Fi `192.168.31.178` 自动识别），ADB 在线、前台包名实时提取（`get_foreground_package`）及 `com.mobilerun.portal` 无障碍状态实测全绿（`installed=True, accessibility_enabled=True, running=True`）。
+- **本机 Tailscale 环境**：检测到 Windows 客户端 `C:\Program Files\Tailscale\tailscale.exe`（`v1.94.2`），未登录/启动中（`NoState`）状态下实测自动软降级（`degraded=True`），零阻塞 USB 与局域网无线 ADB。
+- **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，`pytest backend/tests` **36/36** 全部通过。
+- **前端与桌面端环境**：`desktop/frontend` 执行 `tsc -b && vite build` 0 错误通过，已更新 `desktop/frontend/dist` 供 Electron 与 FastAPI Browser-only 模式双栖复用。
 
 ---
 
 ## 2. 已完成里程碑
-- [x] **Phase 0**：验证 GitHub / Gitee MCP、真机 ADB 连接、完成技术选型与团队规范（`AGENTS.md`、`.agents/ROLES.md`）
-- [x] **Phase 1**：Git 初始化与 Gitee 建仓、核心 Schema 与引擎抽象、FastAPI 后端与 ADB 发现、真机验证与门禁通过
-- [x] **Phase 2**：Electron 桌面壳与 React/Tailwind 主界面、Python 后端子进程托管、实时投屏（`WS /api/v1/ws/screen/{serial}`）与透明叠加层（`WS /api/v1/ws/actions/{serial}`）
-- [x] **Phase 3**：Mobilerun 引擎真实执行与事件流映射、`TaskManager` 急停与人工提示（`HINT`）注入、前端任务控制联调及 `electron-builder` NSIS 打包配置
-- [x] **Phase 4.1 - Action Memory 操作记忆沉淀与检索**：实现基于 SQLite WAL（连接句柄自动关闭）的 `ActionMemoryStore`（`backend/app/services/memory_store.py`），支持中文字符 2-gram 离线相似度检索、`(app_package, instruction)` 经验与人工纠偏提示（`HINT`）沉淀注入，以及 `/api/v1/memories` 管理接口
-- [x] **Phase 4.2 - UI-TARS 串行兜底引擎**：实现 `UITarsEngine`（OpenAI Vision 兼容协议、支持二元组/四元组坐标框与多尺度归一化换算、POSIX 安全转义 `adb input text`）及 `FallbackControlEngine`（支持 `auto` / `mobilerun` / `ui_tars`，严格仅在主引擎报错或异常且非急停时串行兜底，无中间态 `ERROR` 误导前端）
-- [x] **Phase 4.3 - iOS 设备支持评估与桥接抽象**：新增 `DeviceBridge` 抽象基类、`DevicePlatform` (`android` / `ios`)、`IOSDeviceBridge`（`XORE_IOS_WDA_URL` 探针与桥接预留），并输出深度评估文档 `docs/IOS_SUPPORT_EVALUATION.md`
-- [x] **Phase 4.4 - Browser-only 浏览器直连模式与前端升级**：FastAPI `main.py` 原生安全托管 `desktop/frontend/dist`（防 `/api/*` 遮蔽与防路径穿越），提供 `scripts/start-browser-mode.ps1` 一键启动脚本；前端新增 `AgentMemoryPanel`、`TaskHistoryPanel`、引擎模式切换、记忆开关与浏览器直连模式顶栏自适应
+- [x] **Phase 0 ~ Phase 3**：基础架构、FastAPI + ADB + Portal 保活、Electron + React 4 列多机位投屏与透明叠加层、Mobilerun 任务控制与急停/人工提示注入、NSIS 打包配置
+- [x] **Phase 4（V2 基础扩展）**：`ActionMemoryStore` 操作记忆沉淀检索、`UITarsEngine` + `FallbackControlEngine` 串行兜底、`DeviceBridge` / iOS 评估预留、FastAPI Browser-only 直连模式
+- [x] **Phase A - 组网与无线 ADB（1A / 2B / 3A 底座）**：
+  - 后端新增 `TailscaleConfig`（默认 `enabled=True, prefer_lan_direct=True, adb_over_tailscale=True, auth_mode="system_cli"`，持久化至 `backend/data/network_config.json`）与 `TailscaleManager`（纯 Python 调用系统 CLI、支持同局域网优先直连推荐与未登录/未安装无阻塞软降级）。
+  - 扩展 `ADBManager` 支持 `DeviceConnectionType`（`usb` / `lan_wireless` / `tailscale_wireless`）识别、设备 `wlan0` IP 自动探测、mDNS 无线调试服务扫描、Android 11+ 配对码配对（`pair`）、无线直连/断开（`connect`/`disconnect`）及 USB 一键转无线 TCP/IP（`tcpip`），内置防参数注入校验。
+  - 新增 REST 接口：`/api/v1/network/tailscale`、`/api/v1/network/tailscale/config`、`/api/v1/devices/wireless/{discover,pair,connect,disconnect}`、`/api/v1/devices/{serial}/tcpip`。
+  - 前端新增 `NetworkConfigPanel`（集成于「配置与日志」页）、顶栏 Tailscale 软降级状态胶囊与左侧设备卡片快捷无线连接 / USB 一键转无线按钮。
+- [x] **Phase B - DD-Remote 虚拟屏协议桥接（1A + 2B 双通道传输）**：
+  - 新增数据契约 `backend/app/schemas/transport.py` 与 `desktop/frontend/src/types/api.ts`（`TransportChannel`、`VirtualDisplayInfo`、`DeviceTransportStatus`、配对/解锁/虚拟屏应用投送请求响应模型，敏感令牌自动脱敏）。
+  - 纯 Python 实现 DD-Remote 客户端协议 `backend/app/devices/dd_remote_protocol.py`（零 Go 二进制依赖）：支持自签名 X.509 DER `SubjectPublicKeyInfo` (SPKI) SHA-256 指纹提取与防中间人固定、6 位配对码配对（`POST /api/pair`）、访问密码解锁（`POST /api/unlock` → `X-DD-Unlock`）、虚拟屏状态/画面帧（`GET /api/status`、`GET /api/frame`、`/ws` `0x01` JPEG / `0x02` H.264 帧包解析）及虚拟屏触控/按键/文本/启动指令（`/api/{tap,swipe,key,text,launch}`）。
+  - 扩展 `ADBManager` 支持 `get_sdk_int`、`is_screen_locked`、`list_virtual_displays`（解析 `dumpsys display`）、`ensure_port_forward`（免暴露局域网直通 `127.0.0.1:47820`）及带 `-d <displayId>` / `--display <displayId>` 的截图、触控与启动指令。
+  - 构建统一 `TransportAdapter`（`DDRemoteVirtualTransport` + `ScrcpyAdbTransport`）与 `TransportManager`，完整接入 `/api/v1/ws/screen/{serial}` 实时流、`UITarsEngine` 视觉推理与新增 REST 接口 `/api/v1/devices/{serial}/transport`、`/transport/config`、`/transport/ddremote/{pair,unlock}`、`/transport/launch`。
+  - 前端新增 `VirtualDisplayPanel`（集成于「配置与日志」页）、左侧边栏双通道快捷切换、`DeviceScreenCard` 虚拟屏 `#displayId` / `Scrcpy` 徽章，以及 `ActionOverlay` 动态虚拟屏分辨率对齐；真机 `c4afe37a`（Android 11, SDK 30）实测自动无感回退 `scrcpy_adb` 且画面流与叠加层全绿。
 
 ---
 
-## 3. 下一步可选待办（发布与运维）
-1. **[devops-sync]** 如需产出 Windows 独立 `.exe` 安装包，在 `desktop/` 执行 `npm run dist:win`；由于本次完成了整个 Phase 4 重大架构演进，可按需手动运行 `scripts/backup-gitee.ps1` 同步备份至 Gitee。
-2. **[用户配置]** 在 `backend/.env` 中填入真实 LLM 密钥（`XORE_LLM_*`）及按需配置 `XORE_UITARS_API_BASE` 后，在实机 `c4afe37a` 上体验操作记忆自动沉淀与复用。
-3. **[V2.1 远期备忘]** 待具备已签名 WebDriverAgent `.ipa` 的测试 iPhone 真机后，按 `docs/IOS_SUPPORT_EVALUATION.md` 第 3 节清单挂载 `XORE_IOS_WDA_URL`。
+## 3. 下一步待办（新版本演进路线）
+1. **[Phase C - RapidOCR 加速层（4A）]**：在 `backend/app/engines/` 新增 `ocr_accelerator.py`（RapidOCR-ONNX），接入「无障碍树 → 轻量 OCR 直击/上下文注入 → VLM 视觉兜底」三级识别漏斗，并在真机 `c4afe37a` 上完成耗时与准确率基准验证。
+2. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大阶段变更后可按需手动运行 `scripts/backup-gitee.ps1`。
 
 ---
 

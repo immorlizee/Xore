@@ -1,4 +1,4 @@
-"""FastAPI HTTP routes for health, ADB devices, AI tasks, engines, and Action Memory."""
+"""FastAPI HTTP routes for health, Tailscale networking, wireless/USB ADB, AI tasks, and Memory."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.devices.adb import ADBManager
+from app.api import ws as ws_module
+from app.devices.adb import ADBManager, normalize_wireless_endpoint
+from app.devices.transport import TransportManager
 from app.engines.mobilerun import _detect_llm_env
 from app.engines.uitars import detect_uitars_env
 from app.schemas.action import (
@@ -17,15 +19,48 @@ from app.schemas.action import (
     TaskResponse,
     TaskStatus,
 )
-from app.schemas.device import DeviceInfo, HealthResponse, PortalStatus
+from app.schemas.device import (
+    DeviceConnectionType,
+    DeviceInfo,
+    DeviceState,
+    HealthResponse,
+    PortalStatus,
+)
 from app.schemas.memory import ActionMemoryEntry, MemoryClearResponse, MemoryDeleteResponse
+from app.schemas.network import (
+    DiscoveredWirelessEndpoint,
+    TailscaleConfig,
+    TailscaleStatus,
+    WirelessActionResponse,
+    WirelessConnectRequest,
+    WirelessDisconnectRequest,
+    WirelessDiscoverySource,
+    WirelessPairRequest,
+    WirelessTcpipRequest,
+)
+from app.schemas.transport import (
+    DDRemotePairRequest,
+    DDRemoteUnlockRequest,
+    DeviceTransportStatus,
+    TransportActionResponse,
+    TransportConfigureRequest,
+    VirtualDisplayLaunchRequest,
+)
 from app.services.memory_store import ActionMemoryStore
+from app.services.tailscale_manager import TailscaleManager, is_tailscale_ip
 from app.services.task_manager import TaskManager
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 adb_manager = ADBManager()
+transport_manager = TransportManager(adb=adb_manager)
+ws_module.transport_manager = transport_manager
+tailscale_manager = TailscaleManager()
 memory_store = ActionMemoryStore()
-task_manager = TaskManager(memory_store=memory_store, adb=adb_manager)
+task_manager = TaskManager(
+    memory_store=memory_store,
+    adb=adb_manager,
+    transport=transport_manager,
+)
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -80,14 +115,179 @@ def list_engines() -> list[EngineStatusInfo]:
     ]
 
 
+@router.get("/network/tailscale", response_model=TailscaleStatus)
+def get_tailscale_status() -> TailscaleStatus:
+    return tailscale_manager.get_status()
+
+
+@router.get("/network/tailscale/config", response_model=TailscaleConfig)
+def get_tailscale_config() -> TailscaleConfig:
+    return tailscale_manager.get_config()
+
+
+@router.put("/network/tailscale/config", response_model=TailscaleConfig)
+def update_tailscale_config(payload: TailscaleConfig) -> TailscaleConfig:
+    return tailscale_manager.update_config(payload)
+
+
 @router.get("/devices", response_model=list[DeviceInfo])
 def list_devices(
     details: bool = Query(
         default=False,
-        description="Fetch resolution, Android version, and Portal status",
+        description=(
+            "Fetch resolution, Android version, WLAN IP, Portal status, "
+            "and active TransportAdapter"
+        ),
     ),
 ) -> list[DeviceInfo]:
-    return adb_manager.list_devices(include_details=details)
+    devices = adb_manager.list_devices(include_details=details)
+    if details:
+        for dev in devices:
+            dev.transport = transport_manager.get_status(
+                dev.serial,
+                device=dev,
+                probe_network=False,
+            )
+    return devices
+
+
+@router.get("/devices/wireless/discover", response_model=list[DiscoveredWirelessEndpoint])
+def discover_wireless_devices() -> list[DiscoveredWirelessEndpoint]:
+    ts_config = tailscale_manager.get_config()
+    current_devices = adb_manager.list_devices(include_details=False)
+    connected_serials = {d.serial for d in current_devices}
+
+    endpoints: list[DiscoveredWirelessEndpoint] = []
+    seen_addrs: set[tuple[str, str]] = set()
+
+    # 1. Local LAN mDNS services (_adb-tls-connect / _adb-tls-pairing / _adb._tcp)
+    for item in adb_manager.list_mdns_services(connected_serials=connected_serials):
+        key = (item.address, item.source.value)
+        if key not in seen_addrs:
+            seen_addrs.add(key)
+            endpoints.append(item)
+
+    # 2. Attached USB devices with an active Wi-Fi IPv4 (1-click USB -> Wireless switch)
+    for dev in current_devices:
+        if dev.connection_type == DeviceConnectionType.USB and dev.state == DeviceState.ONLINE:
+            wlan_ip = adb_manager.get_device_wlan_ip(dev.serial)
+            if not wlan_ip:
+                continue
+            addr = f"{wlan_ip}:{ts_config.default_adb_port}"
+            key = (addr, WirelessDiscoverySource.USB_WLAN.value)
+            if key in seen_addrs:
+                continue
+            seen_addrs.add(key)
+            endpoints.append(
+                DiscoveredWirelessEndpoint(
+                    name=dev.model or dev.serial,
+                    address=addr,
+                    host=wlan_ip,
+                    port=ts_config.default_adb_port,
+                    source=WirelessDiscoverySource.USB_WLAN,
+                    requires_pairing=False,
+                    already_connected=addr in connected_serials,
+                    usb_serial=dev.serial,
+                    detail=f"USB 设备 {dev.serial} 的 Wi-Fi 地址，可一键开启 TCP/IP 转为无线连接",
+                )
+            )
+
+    # 3. Tailscale virtual network peers (when enabled & ready)
+    if ts_config.enabled:
+        ts_status = tailscale_manager.get_status()
+        if ts_status.ready:
+            for peer in ts_status.peers:
+                if not (peer.online or peer.is_android):
+                    continue
+                if not peer.recommended_adb_target:
+                    continue
+                try:
+                    norm_addr, host, port = normalize_wireless_endpoint(
+                        peer.recommended_adb_target,
+                        default_port=ts_config.default_adb_port,
+                    )
+                except ValueError:
+                    continue
+                key = (norm_addr, WirelessDiscoverySource.TAILSCALE_PEER.value)
+                if key in seen_addrs:
+                    continue
+                seen_addrs.add(key)
+                route_note = (
+                    "Tailscale 异地虚拟组网直连"
+                    if is_tailscale_ip(host)
+                    else "Tailscale 节点（同局域网优先直连）"
+                )
+                os_label = f" · {peer.os}" if peer.os else ""
+                endpoints.append(
+                    DiscoveredWirelessEndpoint(
+                        name=peer.hostname,
+                        address=norm_addr,
+                        host=host,
+                        port=port,
+                        source=WirelessDiscoverySource.TAILSCALE_PEER,
+                        requires_pairing=False,
+                        already_connected=norm_addr in connected_serials,
+                        detail=f"{route_note}{os_label}",
+                    )
+                )
+
+    return endpoints
+
+
+@router.post("/devices/wireless/pair", response_model=WirelessActionResponse)
+def pair_wireless_device(payload: WirelessPairRequest) -> WirelessActionResponse:
+    try:
+        return adb_manager.pair_wireless(payload.address, payload.pairing_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/devices/wireless/connect", response_model=WirelessActionResponse)
+def connect_wireless_device(payload: WirelessConnectRequest) -> WirelessActionResponse:
+    ts_config = tailscale_manager.get_config()
+    try:
+        norm_addr, host, _ = normalize_wireless_endpoint(
+            payload.address,
+            default_port=ts_config.default_adb_port,
+            require_port=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if is_tailscale_ip(host) and (not ts_config.enabled or not ts_config.adb_over_tailscale):
+        raise HTTPException(
+            status_code=400,
+            detail="当前组网配置已禁用通过 Tailscale 虚拟 IP 连接无线 ADB，请先在组网配置中开启。",
+        )
+
+    return adb_manager.connect_wireless(norm_addr, default_port=ts_config.default_adb_port)
+
+
+@router.post("/devices/wireless/disconnect", response_model=WirelessActionResponse)
+def disconnect_wireless_device(payload: WirelessDisconnectRequest) -> WirelessActionResponse:
+    ts_config = tailscale_manager.get_config()
+    try:
+        return adb_manager.disconnect_wireless(
+            payload.address,
+            default_port=ts_config.default_adb_port,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/devices/{serial}/tcpip", response_model=WirelessActionResponse)
+def enable_device_tcpip(
+    serial: str,
+    payload: WirelessTcpipRequest | None = None,
+) -> WirelessActionResponse:
+    device = adb_manager.get_device(serial, include_details=False)
+    if device is None:
+        raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
+    req = payload or WirelessTcpipRequest()
+    try:
+        return adb_manager.enable_tcpip(serial, port=req.port, auto_connect=req.auto_connect)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/devices/{serial}", response_model=DeviceInfo)
@@ -95,7 +295,73 @@ def get_device(serial: str) -> DeviceInfo:
     device = adb_manager.get_device(serial, include_details=True)
     if device is None:
         raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
+    device.transport = transport_manager.get_status(
+        device.serial,
+        device=device,
+        probe_network=False,
+    )
     return device
+
+
+@router.get("/devices/{serial}/transport", response_model=DeviceTransportStatus)
+def get_device_transport(
+    serial: str,
+    probe: bool = Query(
+        default=False,
+        description="Actively probe DD-Remote TLS SPKI & virtual display status",
+    ),
+) -> DeviceTransportStatus:
+    device = adb_manager.get_device(serial, include_details=True)
+    if device is None:
+        raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
+    return transport_manager.get_status(serial, device=device, probe_network=probe)
+
+
+@router.put("/devices/{serial}/transport/config", response_model=TransportActionResponse)
+def update_device_transport_config(
+    serial: str,
+    payload: TransportConfigureRequest,
+) -> TransportActionResponse:
+    try:
+        return transport_manager.configure_device(serial, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/devices/{serial}/transport/ddremote/pair", response_model=TransportActionResponse)
+def pair_device_dd_remote(
+    serial: str,
+    payload: DDRemotePairRequest,
+) -> TransportActionResponse:
+    try:
+        return transport_manager.pair_dd_remote(serial, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/devices/{serial}/transport/ddremote/unlock", response_model=TransportActionResponse)
+def unlock_device_dd_remote(
+    serial: str,
+    payload: DDRemoteUnlockRequest,
+) -> TransportActionResponse:
+    try:
+        return transport_manager.unlock_dd_remote(serial, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/devices/{serial}/transport/launch", response_model=TransportActionResponse)
+def launch_app_on_device_transport(
+    serial: str,
+    payload: VirtualDisplayLaunchRequest,
+) -> TransportActionResponse:
+    device = adb_manager.get_device(serial, include_details=False)
+    if device is None:
+        raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
+    try:
+        return transport_manager.launch_on_active_display(serial, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/devices/{serial}/portal", response_model=PortalStatus)

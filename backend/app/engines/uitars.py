@@ -9,7 +9,7 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -18,6 +18,9 @@ from app.engines.base import ControlEngine
 from app.engines.mobilerun import _load_dotenv_if_present
 from app.schemas.action import ActionEvent, ActionType, Bounds, Point, TaskRequest
 from app.schemas.device import DeviceState
+
+if TYPE_CHECKING:
+    from app.devices.transport import TransportManager
 
 _UITARS_SYSTEM_PROMPT = (
     "You are UI-TARS, a GUI agent operating an Android smartphone screen.\n"
@@ -99,9 +102,7 @@ def resolve_coordinates(
     ):
         px = round(raw_x * width)
         py = round(raw_y * height)
-    elif mode == "1000" or (
-        mode == "auto" and 0.0 <= raw_x <= 1000.0 and 0.0 <= raw_y <= 1000.0
-    ):
+    elif mode == "1000" or (mode == "auto" and 0.0 <= raw_x <= 1000.0 and 0.0 <= raw_y <= 1000.0):
         px = round((raw_x / 1000.0) * width)
         py = round((raw_y / 1000.0) * height)
     else:
@@ -304,10 +305,12 @@ class UITarsEngine(ControlEngine):
     def __init__(
         self,
         adb: ADBManager | None = None,
+        transport: TransportManager | None = None,
         http_client: httpx.AsyncClient | None = None,
         step_delay_sec: float = 0.4,
     ) -> None:
         self._adb = adb or ADBManager()
+        self._transport = transport
         self._external_client = http_client
         self._step_delay_sec = step_delay_sec
         self._stopped_tasks: set[str] = set()
@@ -360,16 +363,30 @@ class UITarsEngine(ControlEngine):
         model = cfg["model"] or "UI-TARS-1.5-7B"
         scale_mode = cfg["coord_scale"] or "1000"
 
-        width, height = await asyncio.to_thread(self._adb.get_screen_size, request.device_serial)
+        if self._transport is not None:
+            width, height = await asyncio.to_thread(
+                self._transport.get_resolution, request.device_serial
+            )
+            active_disp = await asyncio.to_thread(
+                self._transport.get_active_display_id, request.device_serial
+            )
+        else:
+            width, height = await asyncio.to_thread(
+                self._adb.get_screen_size, request.device_serial
+            )
+            active_disp = 0
         effective_goal = request.prompt_override or request.instruction
 
+        disp_suffix = f", displayId={active_disp}" if active_disp > 0 else ""
         step += 1
         yield ActionEvent(
             task_id=task_id,
             device_serial=request.device_serial,
             step=step,
             action_type=ActionType.THINK,
-            description=f"已启动 UI-TARS 纯视觉引擎 ({model}, 分辨率 {width}x{height})",
+            description=(
+                f"已启动 UI-TARS 纯视觉引擎 ({model}, 分辨率 {width}x{height}{disp_suffix})"
+            ),
             timestamp=datetime.now(UTC),
         )
 
@@ -390,16 +407,22 @@ class UITarsEngine(ControlEngine):
                     )
                     return
 
-                png_bytes = await asyncio.to_thread(
-                    self._adb.capture_screenshot_png, request.device_serial
-                )
-                if not png_bytes:
+                if self._transport is not None:
+                    frame_bytes, frame_mime = await asyncio.to_thread(
+                        self._transport.capture_frame, request.device_serial
+                    )
+                else:
+                    frame_bytes = await asyncio.to_thread(
+                        self._adb.capture_screenshot_png, request.device_serial
+                    )
+                    frame_mime = "image/png"
+                if not frame_bytes:
                     yield ActionEvent(
                         task_id=task_id,
                         device_serial=request.device_serial,
                         step=step + 1,
                         action_type=ActionType.ERROR,
-                        description="UI-TARS 无法通过 ADB 获取屏幕截图。",
+                        description="UI-TARS 无法通过当前传输通道获取屏幕画面帧。",
                         timestamp=datetime.now(UTC),
                     )
                     return
@@ -409,7 +432,7 @@ class UITarsEngine(ControlEngine):
                 for h in queued_hints:
                     history_notes.append(f"[人工纠偏提示]: {h}")
 
-                b64_img = base64.b64encode(png_bytes).decode("ascii")
+                b64_img = base64.b64encode(frame_bytes).decode("ascii")
                 history_block = (
                     "\nRecent steps:\n" + "\n".join(history_notes[-6:]) if history_notes else ""
                 )
@@ -427,7 +450,7 @@ class UITarsEngine(ControlEngine):
                                 {"type": "text", "text": user_text},
                                 {
                                     "type": "image_url",
-                                    "image_url": {"url": f"data:image/png;base64,{b64_img}"},
+                                    "image_url": {"url": f"data:{frame_mime};base64,{b64_img}"},
                                 },
                             ],
                         },
@@ -471,14 +494,15 @@ class UITarsEngine(ControlEngine):
                 step += 1
                 history_notes.append(f"Step {step}: {parsed.raw_action} ({parsed.thought[:80]})")
 
-                # Execute physical ADB action before yielding completion of step
+                # Execute physical or virtual display action via TransportManager / ADB
+                actor = self._transport if self._transport is not None else self._adb
                 if parsed.action_type == ActionType.CLICK and parsed.point:
                     await asyncio.to_thread(
-                        self._adb.tap, request.device_serial, parsed.point.x, parsed.point.y
+                        actor.tap, request.device_serial, parsed.point.x, parsed.point.y
                     )
                 elif parsed.action_type == ActionType.LONG_PRESS and parsed.point:
                     await asyncio.to_thread(
-                        self._adb.swipe,
+                        actor.swipe,
                         request.device_serial,
                         parsed.point.x,
                         parsed.point.y,
@@ -488,7 +512,7 @@ class UITarsEngine(ControlEngine):
                     )
                 elif parsed.action_type == ActionType.SWIPE and parsed.point and parsed.end_point:
                     await asyncio.to_thread(
-                        self._adb.swipe,
+                        actor.swipe,
                         request.device_serial,
                         parsed.point.x,
                         parsed.point.y,
@@ -497,11 +521,9 @@ class UITarsEngine(ControlEngine):
                         parsed.duration_ms or 320,
                     )
                 elif parsed.action_type == ActionType.INPUT and parsed.text is not None:
-                    await asyncio.to_thread(
-                        self._adb.input_text, request.device_serial, parsed.text
-                    )
+                    await asyncio.to_thread(actor.input_text, request.device_serial, parsed.text)
                 elif parsed.action_type == ActionType.KEYEVENT and parsed.text is not None:
-                    await asyncio.to_thread(self._adb.keyevent, request.device_serial, parsed.text)
+                    await asyncio.to_thread(actor.keyevent, request.device_serial, parsed.text)
                 elif parsed.action_type == ActionType.WAIT:
                     await asyncio.sleep((parsed.duration_ms or 1000) / 1000.0)
 

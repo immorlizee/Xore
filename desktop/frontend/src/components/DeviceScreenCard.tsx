@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   Circle,
+  Layers,
   Maximize2,
   Smartphone,
   Square,
@@ -84,10 +85,16 @@ export function DeviceScreenCard({
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [streamConnected, setStreamConnected] = useState(false);
   const [activeEvent, setActiveEvent] = useState<ActionEvent | null>(null);
+  const [streamNaturalRes, setStreamNaturalRes] = useState<string | null>(null);
   const screenWsRef = useRef<WebSocket | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const lastBlobUrlRef = useRef<string | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const transport = device.transport ?? null;
+  const isVirtualScreen = transport?.active_channel === "dd_remote_virtual";
+  const effectiveResolution =
+    transport?.active_resolution || streamNaturalRes || device.resolution;
 
   // Connect to live screen WebSocket
   useEffect(() => {
@@ -161,7 +168,7 @@ export function DeviceScreenCard({
     onSelect(device.serial);
     const img = imgRef.current;
     if (!img) return;
-    const { w, h } = parseRes(device.resolution);
+    const { w, h } = parseRes(effectiveResolution);
     const pt = mapPointerToDevice(e, img, w, h);
     if (!pt) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -175,7 +182,7 @@ export function DeviceScreenCard({
 
     const img = imgRef.current;
     if (!img) return;
-    const { w, h } = parseRes(device.resolution);
+    const { w, h } = parseRes(effectiveResolution);
     const end = mapPointerToDevice(e, img, w, h) ?? { x: start.x, y: start.y };
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
 
@@ -214,6 +221,24 @@ export function DeviceScreenCard({
           </span>
         </div>
         <div className="flex items-center gap-1.5">
+          <span
+            title={
+              transport?.detail ||
+              (isVirtualScreen
+                ? `DD-Remote 独立虚拟屏 (displayId=${transport?.active_display_id})`
+                : "Scrcpy / ADB 物理屏直连通道")
+            }
+            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+              isVirtualScreen
+                ? "bg-violet-50 text-violet-700"
+                : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            <Layers className="h-2.5 w-2.5" />
+            {isVirtualScreen
+              ? `虚拟屏 #${transport?.active_display_id ?? 1}`
+              : "Scrcpy"}
+          </span>
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
               streamConnected
@@ -256,6 +281,14 @@ export function DeviceScreenCard({
             src={frameUrl}
             alt={device.serial}
             draggable={false}
+            onLoad={(ev) => {
+              const nw = ev.currentTarget.naturalWidth;
+              const nh = ev.currentTarget.naturalHeight;
+              if (nw > 0 && nh > 0) {
+                const next = `${nw}x${nh}`;
+                setStreamNaturalRes((prev) => (prev === next ? prev : next));
+              }
+            }}
             className="h-full w-full object-contain"
           />
         ) : (
@@ -265,7 +298,7 @@ export function DeviceScreenCard({
           </div>
         )}
 
-        <ActionOverlay resolution={device.resolution} activeEvent={activeEvent} />
+        <ActionOverlay resolution={effectiveResolution} activeEvent={activeEvent} />
       </div>
 
       {/* Virtual Android Navigation Bar */}
@@ -314,7 +347,8 @@ export function DeviceScreenCard({
           {activeEvent ? activeEvent.description : "支持点击与按住拖动滑动屏幕"}
         </span>
         <span className="shrink-0 font-mono text-[10px] text-slate-400">
-          {device.resolution || "—"}
+          {effectiveResolution || "—"}
+          {isVirtualScreen ? ` · d${transport?.active_display_id}` : ""}
         </span>
       </div>
     </div>

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import subprocess
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
@@ -12,10 +11,12 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.devices.adb import ADBManager
+from app.devices.transport import TransportManager
 from app.schemas.action import ActionEvent, ActionType, Bounds, Point
 
 ws_router = APIRouter(prefix="/api/v1", tags=["ws"])
 _adb = ADBManager()
+transport_manager = TransportManager(adb=_adb)
 
 # In-memory pub/sub for ActionEvent streams per device serial
 _action_subscribers: dict[str, set[WebSocket]] = defaultdict(set)
@@ -35,37 +36,18 @@ async def broadcast_action_event(event: ActionEvent) -> None:
         _action_subscribers[serial].discard(ws)
 
 
-def _capture_png_bytes(serial: str) -> bytes | None:
-    """Capture PNG bytes directly from ADB stdout (no shell redirection)."""
+def _capture_frame_bytes(serial: str) -> bytes | None:
+    """Capture active channel frame bytes (DD-Remote virtual screen JPEG or Scrcpy/ADB PNG)."""
     try:
-        proc = subprocess.run(
-            [_adb._adb_path, "-s", serial, "exec-out", "screencap", "-p"],
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-        if proc.returncode == 0 and proc.stdout.startswith(b"\x89PNG"):
-            return proc.stdout
+        frame, _ = transport_manager.capture_frame(serial)
+        return frame
     except Exception:
         return None
-    return None
-
-
-def _run_adb_input(serial: str, args: list[str]) -> None:
-    try:
-        subprocess.run(
-            [_adb._adb_path, "-s", serial, "shell", "input", *args],
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-    except Exception:
-        pass
 
 
 @ws_router.websocket("/ws/screen/{serial}")
 async def ws_screen_stream(websocket: WebSocket, serial: str, fps: int = 8) -> None:
-    """Stream device frames over WebSocket and accept interactive touch/key commands."""
+    """Stream device frames over WebSocket and route touch/key commands via TransportAdapter."""
     await websocket.accept()
     clamped_fps = max(1, min(fps, 30))
     frame_interval = 1.0 / clamped_fps
@@ -80,32 +62,40 @@ async def ws_screen_stream(websocket: WebSocket, serial: str, fps: int = 8) -> N
             kind = msg.get("type")
             if kind == "tap" and "x" in msg and "y" in msg:
                 await asyncio.to_thread(
-                    _run_adb_input, serial, ["tap", str(int(msg["x"])), str(int(msg["y"]))]
+                    transport_manager.tap,
+                    serial,
+                    int(msg["x"]),
+                    int(msg["y"]),
                 )
             elif kind == "swipe" and all(k in msg for k in ("x1", "y1", "x2", "y2")):
-                dur = str(int(msg.get("duration_ms", 300)))
+                dur = int(msg.get("duration_ms", 300))
                 await asyncio.to_thread(
-                    _run_adb_input,
+                    transport_manager.swipe,
                     serial,
-                    [
-                        "swipe",
-                        str(int(msg["x1"])),
-                        str(int(msg["y1"])),
-                        str(int(msg["x2"])),
-                        str(int(msg["y2"])),
-                        dur,
-                    ],
+                    int(msg["x1"]),
+                    int(msg["y1"]),
+                    int(msg["x2"]),
+                    int(msg["y2"]),
+                    dur,
                 )
             elif kind == "keyevent" and "keycode" in msg:
                 await asyncio.to_thread(
-                    _run_adb_input, serial, ["keyevent", str(msg["keycode"])]
+                    transport_manager.keyevent,
+                    serial,
+                    msg["keycode"],
+                )
+            elif kind == "input_text" and isinstance(msg.get("text"), str):
+                await asyncio.to_thread(
+                    transport_manager.input_text,
+                    serial,
+                    msg["text"],
                 )
 
     recv_task = asyncio.create_task(recv_controls())
     try:
         while True:
             started = asyncio.get_running_loop().time()
-            frame = await asyncio.to_thread(_capture_png_bytes, serial)
+            frame = await asyncio.to_thread(_capture_frame_bytes, serial)
             if frame:
                 await websocket.send_bytes(frame)
             elapsed = asyncio.get_running_loop().time() - started

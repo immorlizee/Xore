@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 from app.api.ws import broadcast_action_event
 from app.devices.adb import ADBManager
+from app.devices.transport import TransportManager
 from app.engines.base import ControlEngine
 from app.engines.fallback import FallbackControlEngine
 from app.engines.mobilerun import MobilerunEngine
@@ -58,11 +59,13 @@ class TaskManager:
         engine: ControlEngine | None = None,
         memory_store: ActionMemoryStore | None = None,
         adb: ADBManager | None = None,
+        transport: TransportManager | None = None,
     ) -> None:
         self._adb = adb or ADBManager()
+        self._transport = transport
         self._engine: ControlEngine = engine or FallbackControlEngine(
             primary=MobilerunEngine(adb=self._adb),
-            fallback=UITarsEngine(adb=self._adb),
+            fallback=UITarsEngine(adb=self._adb, transport=self._transport),
         )
         self._memory_store = memory_store or ActionMemoryStore()
         self._tasks: dict[str, ManagedTask] = {}

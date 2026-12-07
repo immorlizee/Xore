@@ -1,11 +1,23 @@
 import type {
   ActionEvent,
   ActionMemoryEntry,
+  DDRemotePairRequest,
+  DDRemoteUnlockRequest,
   DeviceInfo,
+  DeviceTransportStatus,
+  DiscoveredWirelessEndpoint,
   EngineStatusInfo,
   HealthResponse,
+  TailscaleConfig,
+  TailscaleStatus,
   TaskRequest,
   TaskResponse,
+  TransportActionResponse,
+  TransportConfigureRequest,
+  VirtualDisplayLaunchRequest,
+  WirelessActionResponse,
+  WirelessPairRequest,
+  WirelessTcpipRequest,
 } from "../types/api";
 
 const DEFAULT_BACKEND_URL = "http://127.0.0.1:8765";
@@ -171,4 +183,185 @@ export async function clearMemories(baseUrl: string): Promise<number> {
   if (!res.ok) throw new Error(`Failed to clear memories: ${res.status}`);
   const data = (await res.json()) as { deleted_count: number };
   return data.deleted_count;
+}
+
+async function parseApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return `${fallback} (${res.status})`;
+    const parsed = JSON.parse(text) as { detail?: unknown };
+    if (typeof parsed.detail === "string") return parsed.detail;
+    return text;
+  } catch {
+    return `${fallback} (${res.status})`;
+  }
+}
+
+export async function fetchTailscaleStatus(baseUrl: string): Promise<TailscaleStatus> {
+  const res = await fetch(`${baseUrl}/api/v1/network/tailscale`);
+  if (!res.ok) throw new Error(await parseApiError(res, "获取 Tailscale 状态失败"));
+  return (await res.json()) as TailscaleStatus;
+}
+
+export async function fetchTailscaleConfig(baseUrl: string): Promise<TailscaleConfig> {
+  const res = await fetch(`${baseUrl}/api/v1/network/tailscale/config`);
+  if (!res.ok) throw new Error(await parseApiError(res, "获取 Tailscale 配置失败"));
+  return (await res.json()) as TailscaleConfig;
+}
+
+export async function updateTailscaleConfig(
+  baseUrl: string,
+  config: TailscaleConfig,
+): Promise<TailscaleConfig> {
+  const res = await fetch(`${baseUrl}/api/v1/network/tailscale/config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "保存 Tailscale 配置失败"));
+  return (await res.json()) as TailscaleConfig;
+}
+
+export async function discoverWirelessDevices(
+  baseUrl: string,
+): Promise<DiscoveredWirelessEndpoint[]> {
+  const res = await fetch(`${baseUrl}/api/v1/devices/wireless/discover`);
+  if (!res.ok) throw new Error(await parseApiError(res, "扫描无线设备失败"));
+  return (await res.json()) as DiscoveredWirelessEndpoint[];
+}
+
+export async function pairWirelessDevice(
+  baseUrl: string,
+  payload: WirelessPairRequest,
+): Promise<WirelessActionResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/devices/wireless/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "无线配对失败"));
+  return (await res.json()) as WirelessActionResponse;
+}
+
+export async function connectWirelessDevice(
+  baseUrl: string,
+  address: string,
+): Promise<WirelessActionResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/devices/wireless/connect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address }),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "无线连接失败"));
+  return (await res.json()) as WirelessActionResponse;
+}
+
+export async function disconnectWirelessDevice(
+  baseUrl: string,
+  address?: string | null,
+): Promise<WirelessActionResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/devices/wireless/disconnect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address: address ?? null }),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "断开无线设备失败"));
+  return (await res.json()) as WirelessActionResponse;
+}
+
+export async function enableDeviceTcpip(
+  baseUrl: string,
+  serial: string,
+  payload: WirelessTcpipRequest = { port: 5555, auto_connect: true },
+): Promise<WirelessActionResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/devices/${encodeURIComponent(serial)}/tcpip`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "开启无线 TCP/IP 失败"));
+  return (await res.json()) as WirelessActionResponse;
+}
+
+export async function fetchDeviceTransport(
+  baseUrl: string,
+  serial: string,
+  probe = false,
+): Promise<DeviceTransportStatus> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/devices/${encodeURIComponent(serial)}/transport?probe=${probe}`,
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "获取设备传输通道状态失败"));
+  return (await res.json()) as DeviceTransportStatus;
+}
+
+export async function updateDeviceTransportConfig(
+  baseUrl: string,
+  serial: string,
+  payload: TransportConfigureRequest,
+): Promise<TransportActionResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/devices/${encodeURIComponent(serial)}/transport/config`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "更新传输通道配置失败"));
+  return (await res.json()) as TransportActionResponse;
+}
+
+export async function pairDeviceDDRemote(
+  baseUrl: string,
+  serial: string,
+  payload: DDRemotePairRequest,
+): Promise<TransportActionResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/devices/${encodeURIComponent(serial)}/transport/ddremote/pair`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "DD-Remote 虚拟屏配对失败"));
+  return (await res.json()) as TransportActionResponse;
+}
+
+export async function unlockDeviceDDRemote(
+  baseUrl: string,
+  serial: string,
+  payload: DDRemoteUnlockRequest,
+): Promise<TransportActionResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/devices/${encodeURIComponent(serial)}/transport/ddremote/unlock`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "DD-Remote 虚拟屏解锁失败"));
+  return (await res.json()) as TransportActionResponse;
+}
+
+export async function launchOnDeviceTransport(
+  baseUrl: string,
+  serial: string,
+  payload: VirtualDisplayLaunchRequest,
+): Promise<TransportActionResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/devices/${encodeURIComponent(serial)}/transport/launch`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "启动应用至目标屏幕失败"));
+  return (await res.json()) as TransportActionResponse;
 }

@@ -12,14 +12,18 @@ import {
   Layers,
   Maximize,
   MonitorSmartphone,
+  Network,
   Play,
+  Plus,
   RefreshCw,
   Settings,
   Sliders,
   Sparkles,
   Square,
   Terminal,
+  Unplug,
   Usb,
+  Wifi,
 } from "lucide-react";
 import type {
   ActionEvent,
@@ -28,20 +32,29 @@ import type {
   HealthResponse,
   ScrcpyConfig,
   SystemMetrics,
+  TailscaleStatus,
+  TransportChannel,
 } from "./types/api";
 import {
+  connectWirelessDevice,
   createTask,
+  disconnectWirelessDevice,
+  enableDeviceTcpip,
   fetchDevices,
   fetchHealth,
+  fetchTailscaleStatus,
   resolveBackendUrl,
   sendTaskHint,
   stopDeviceTasks,
   stopTask,
   triggerDemoAction,
+  updateDeviceTransportConfig,
 } from "./lib/api";
 import { DeviceScreenCard } from "./components/DeviceScreenCard";
 import { AgentMemoryPanel } from "./components/AgentMemoryPanel";
 import { TaskHistoryPanel } from "./components/TaskHistoryPanel";
+import { NetworkConfigPanel } from "./components/NetworkConfigPanel";
+import { VirtualDisplayPanel } from "./components/VirtualDisplayPanel";
 
 type NavTab = "mirror" | "agent" | "workflow" | "logs";
 
@@ -51,10 +64,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("mirror");
   const [backendUrl, setBackendUrl] = useState<string>("http://127.0.0.1:8765");
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [tailscaleStatus, setTailscaleStatus] = useState<TailscaleStatus | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [selectedSerial, setSelectedSerial] = useState<string | null>(null);
   const [autoJoin, setAutoJoin] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [showQuickWireless, setShowQuickWireless] = useState<boolean>(false);
+  const [quickWirelessAddr, setQuickWirelessAddr] = useState<string>("");
+  const [wirelessBusy, setWirelessBusy] = useState<boolean>(false);
+  const [wirelessNotice, setWirelessNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [aiRunning, setAiRunning] = useState<boolean>(false);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const selectedSerialRef = useRef<string | null>(null);
@@ -120,12 +138,14 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [h, list] = await Promise.all([
+      const [h, list, ts] = await Promise.all([
         fetchHealth(backendUrl),
         fetchDevices(backendUrl, true),
+        fetchTailscaleStatus(backendUrl).catch(() => null),
       ]);
       setHealth(h);
       setDevices(list);
+      if (ts) setTailscaleStatus(ts);
       setSelectedSerial((prev) => {
         if (prev && list.some((d) => d.serial === prev)) return prev;
         return list[0]?.serial ?? null;
@@ -232,12 +252,93 @@ export default function App() {
     }
   };
 
+  const handleQuickWirelessConnect = async () => {
+    const addr = quickWirelessAddr.trim();
+    if (!addr) return;
+    setWirelessBusy(true);
+    setWirelessNotice(null);
+    try {
+      const res = await connectWirelessDevice(backendUrl, addr);
+      setWirelessNotice({ ok: res.success, text: res.message });
+      if (res.success) {
+        setQuickWirelessAddr("");
+      }
+      await refreshAll();
+    } catch (err) {
+      setWirelessNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "无线连接失败",
+      });
+    } finally {
+      setWirelessBusy(false);
+    }
+  };
+
+  const handleSwitchDeviceTcpip = async (serial: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setWirelessBusy(true);
+    setWirelessNotice(null);
+    try {
+      const res = await enableDeviceTcpip(backendUrl, serial, {
+        port: 5555,
+        auto_connect: true,
+      });
+      setWirelessNotice({ ok: res.success, text: res.message });
+      await refreshAll();
+    } catch (err) {
+      setWirelessNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "USB 转无线失败",
+      });
+    } finally {
+      setWirelessBusy(false);
+    }
+  };
+
+  const handleDisconnectWireless = async (serial: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setWirelessBusy(true);
+    setWirelessNotice(null);
+    try {
+      const res = await disconnectWirelessDevice(backendUrl, serial);
+      setWirelessNotice({ ok: res.success, text: res.message });
+      await refreshAll();
+    } catch (err) {
+      setWirelessNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "断开无线设备失败",
+      });
+    } finally {
+      setWirelessBusy(false);
+    }
+  };
+
   const handleDemoOverlay = async () => {
     if (!selectedSerial) return;
     try {
       await triggerDemoAction(backendUrl, selectedSerial);
     } catch {
       // ignore
+    }
+  };
+
+  const handleQuickTransportMode = async (mode: TransportChannel) => {
+    if (!selectedSerial) return;
+    const currentCfg = selectedDevice?.transport?.config;
+    try {
+      await updateDeviceTransportConfig(backendUrl, selectedSerial, {
+        preferred_mode: mode,
+        host: currentCfg?.host ?? null,
+        port: currentCfg?.port ?? 47820,
+        use_adb_forward: currentCfg?.use_adb_forward ?? true,
+        bound_display_id: currentCfg?.bound_display_id ?? null,
+      });
+      await refreshAll();
+    } catch (err) {
+      setWirelessNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : "切换传输通道失败",
+      });
     }
   };
 
@@ -317,6 +418,27 @@ export default function App() {
               />
               {health ? "后端已连接" : "等待后端启动..."}
             </span>
+            {tailscaleStatus && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("logs")}
+                title={tailscaleStatus.guidance}
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                  tailscaleStatus.ready
+                    ? "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                    : tailscaleStatus.degraded
+                      ? "bg-amber-50 text-amber-700 hover:bg-amber-100"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                <Network className="h-3 w-3" />
+                {tailscaleStatus.ready
+                  ? `Tailscale 已就绪${tailscaleStatus.self_ips[0] ? ` (${tailscaleStatus.self_ips[0]})` : ""}`
+                  : tailscaleStatus.degraded
+                    ? "Tailscale 软降级"
+                    : "Tailscale 已关闭"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -380,17 +502,30 @@ export default function App() {
         <div className="flex min-h-0 flex-1 gap-3 p-3">
           {/* Left Sidebar: 3 Modular Cards */}
           <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto pr-0.5">
-            {/* Card 1: USB Device Management */}
+            {/* Card 1: USB & Wireless ADB Device Management */}
             <section className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-xs">
               <div className="mb-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <Usb className="h-4 w-4 text-blue-600" />
-                  <h2 className="text-xs font-semibold text-slate-800">USB 设备管理</h2>
+                  <h2 className="text-xs font-semibold text-slate-800">设备与无线连接</h2>
                   <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
                     实时检测
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickWireless((v) => !v)}
+                    className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                      showQuickWireless
+                        ? "bg-blue-600 text-white"
+                        : "bg-blue-50 text-blue-700 hover:bg-blue-100"
+                    }`}
+                    title="无线连接局域网或 Tailscale IP 设备"
+                  >
+                    <Plus className="h-3 w-3" />
+                    无线
+                  </button>
                   <span className="text-[11px] font-medium text-slate-500">
                     {devices.length} / 100
                   </span>
@@ -407,6 +542,53 @@ export default function App() {
                 </div>
               </div>
 
+              {showQuickWireless && (
+                <div className="mb-2.5 space-y-1.5 rounded-lg border border-blue-100 bg-blue-50/40 p-2 text-[11px]">
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={quickWirelessAddr}
+                      onChange={(e) => setQuickWirelessAddr(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleQuickWirelessConnect();
+                      }}
+                      placeholder="IP:端口 (如 192.168.1.50:5555 或 100.x.y.z)"
+                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-800 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={wirelessBusy}
+                      onClick={() => void handleQuickWirelessConnect()}
+                      className="shrink-0 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      连接
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                    <span>支持局域网无线 ADB 与 Tailscale 虚拟 IP</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("logs")}
+                      className="font-medium text-blue-600 hover:underline"
+                    >
+                      配对码 / 组网设置 →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {wirelessNotice && (
+                <div
+                  className={`mb-2 rounded-lg px-2.5 py-1.5 text-[11px] ${
+                    wirelessNotice.ok
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {wirelessNotice.text}
+                </div>
+              )}
+
               <div className="mb-2.5 flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
                 <span>新接入设备自动加入投屏</span>
                 <input
@@ -420,38 +602,86 @@ export default function App() {
               <div className="space-y-1.5">
                 {devices.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400">
-                    未检测到 USB 调试设备
+                    未检测到 USB 或无线 ADB 设备
                   </div>
                 ) : (
-                  devices.map((dev) => (
-                    <div
-                      key={dev.serial}
-                      onClick={() => setSelectedSerial(dev.serial)}
-                      className={`flex cursor-pointer items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition ${
-                        selectedSerial === dev.serial
-                          ? "border-blue-400 bg-blue-50/50"
-                          : "border-slate-100 hover:bg-slate-50"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-slate-800">
-                          {dev.alias || dev.model || dev.serial}
-                        </div>
-                        <div className="truncate font-mono text-[10px] text-slate-400">
-                          {dev.serial} · Android {dev.android_version || "?"}
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          dev.state === "device"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-amber-50 text-amber-700"
+                  devices.map((dev) => {
+                    const connType = dev.connection_type ?? "usb";
+                    const isWireless =
+                      connType === "lan_wireless" || connType === "tailscale_wireless";
+                    return (
+                      <div
+                        key={dev.serial}
+                        onClick={() => setSelectedSerial(dev.serial)}
+                        className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-xs transition ${
+                          selectedSerial === dev.serial
+                            ? "border-blue-400 bg-blue-50/50"
+                            : "border-slate-100 hover:bg-slate-50"
                         }`}
                       >
-                        {dev.state === "device" ? "已连接" : dev.state}
-                      </span>
-                    </div>
-                  ))
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-medium text-slate-800">
+                              {dev.alias || dev.model || dev.serial}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-medium ${
+                                connType === "tailscale_wireless"
+                                  ? "bg-indigo-50 text-indigo-700"
+                                  : connType === "lan_wireless"
+                                    ? "bg-sky-50 text-sky-700"
+                                    : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {connType === "tailscale_wireless"
+                                ? "Tailscale"
+                                : connType === "lan_wireless"
+                                  ? "局域网无线"
+                                  : "USB"}
+                            </span>
+                          </div>
+                          <div className="truncate font-mono text-[10px] text-slate-400">
+                            {dev.serial} · Android {dev.android_version || "?"}
+                            {!isWireless && dev.remote_addr ? ` · Wi-Fi ${dev.remote_addr}` : ""}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!isWireless && dev.state === "device" && (
+                            <button
+                              type="button"
+                              disabled={wirelessBusy}
+                              onClick={(e) => void handleSwitchDeviceTcpip(dev.serial, e)}
+                              title="一键开启无线 TCP/IP (5555) 并自动无线连接"
+                              className="rounded p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-40"
+                            >
+                              <Wifi className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {isWireless && (
+                            <button
+                              type="button"
+                              disabled={wirelessBusy}
+                              onClick={(e) => void handleDisconnectWireless(dev.serial, e)}
+                              title="断开此无线 ADB 连接"
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                            >
+                              <Unplug className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              dev.state === "device"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-amber-50 text-amber-700"
+                            }`}
+                          >
+                            {dev.state === "device" ? "已连接" : dev.state}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </section>
@@ -617,6 +847,53 @@ export default function App() {
               </div>
 
               <div className="space-y-3 text-[11px]">
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between text-slate-600">
+                    <span>传输通道 (1A 双通道)</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("logs")}
+                      className="text-[10px] font-medium text-blue-600 hover:underline"
+                    >
+                      虚拟屏配对/解锁 →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[
+                      { label: "自动 (1A)", val: "auto" as const },
+                      { label: "虚拟屏", val: "dd_remote_virtual" as const },
+                      { label: "Scrcpy", val: "scrcpy_adb" as const },
+                    ].map((opt) => {
+                      const currentPref =
+                        selectedDevice?.transport?.preferred_mode ?? "auto";
+                      return (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          disabled={!selectedDevice}
+                          onClick={() => void handleQuickTransportMode(opt.val)}
+                          className={`rounded-md py-1 font-medium transition disabled:opacity-40 ${
+                            currentPref === opt.val
+                              ? "bg-blue-600 text-white"
+                              : "bg-white text-slate-600 hover:bg-slate-200/70"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedDevice?.transport && (
+                    <div className="mt-1.5 truncate text-[10px] text-slate-500" title={selectedDevice.transport.detail}>
+                      当前生效：
+                      {selectedDevice.transport.active_channel === "dd_remote_virtual"
+                        ? `DD-Remote 虚拟屏 (#${selectedDevice.transport.active_display_id})`
+                        : "Scrcpy/ADB 物理屏 (#0)"}
+                      {selectedDevice.transport.fallback_active ? " · 自动回退保护" : ""}
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <div className="mb-1 flex justify-between text-slate-600">
                     <span>分辨率长边</span>
@@ -825,12 +1102,23 @@ export default function App() {
           onRerunInstruction={handleApplyInstructionFromTab}
         />
       ) : (
-        <div className="flex-1 overflow-auto p-4">
+        <div className="flex-1 space-y-3 overflow-auto p-4">
+          <NetworkConfigPanel
+            backendUrl={backendUrl}
+            onDevicesChanged={() => void refreshAll()}
+          />
+          <VirtualDisplayPanel
+            backendUrl={backendUrl}
+            devices={devices}
+            selectedSerial={selectedSerial}
+            onSelectSerial={setSelectedSerial}
+            onTransportChanged={() => void refreshAll()}
+          />
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
             <h2 className="mb-2 text-sm font-semibold text-slate-800">
               后端子进程与系统日志（{backendUrl}）
             </h2>
-            <pre className="max-h-[70vh] overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200">
+            <pre className="max-h-[45vh] overflow-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200">
               {backendLogs.length > 0
                 ? backendLogs.join("\n")
                 : "暂无子进程输出（浏览器直接访问模式请查看运行 uvicorn 的终端输出）。"}
