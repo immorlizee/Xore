@@ -12,6 +12,7 @@ from app.devices.adb import ADBManager
 from app.devices.transport import TransportManager
 from app.engines.base import ControlEngine
 from app.engines.fallback import FallbackControlEngine
+from app.engines.fast_planner import FastTreePlannerEngine
 from app.engines.mobilerun import MobilerunEngine
 from app.engines.uitars import UITarsEngine
 from app.schemas.action import (
@@ -63,11 +64,16 @@ class TaskManager:
     ) -> None:
         self._adb = adb or ADBManager()
         self._transport = transport
+        self._memory_store = memory_store or ActionMemoryStore()
         self._engine: ControlEngine = engine or FallbackControlEngine(
             primary=MobilerunEngine(adb=self._adb),
             fallback=UITarsEngine(adb=self._adb, transport=self._transport),
+            fast_planner=FastTreePlannerEngine(
+                adb=self._adb,
+                transport=self._transport,
+                memory_store=self._memory_store,
+            ),
         )
-        self._memory_store = memory_store or ActionMemoryStore()
         self._tasks: dict[str, ManagedTask] = {}
 
     @property

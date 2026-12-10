@@ -42,7 +42,30 @@ from app.schemas.transport import (
     VirtualDisplayInfo,
     VirtualDisplayLaunchRequest,
 )
-from app.services.tailscale_manager import extract_host_from_endpoint
+from app.services.tailscale_manager import extract_host_from_endpoint, is_tailscale_ip
+
+_STANDALONE_DD_PREFIX = "ddremote:"
+
+
+def is_standalone_ddremote_serial(serial: str) -> bool:
+    return serial.startswith(_STANDALONE_DD_PREFIX)
+
+
+def parse_standalone_ddremote_serial(serial: str) -> tuple[str, int] | None:
+    if not is_standalone_ddremote_serial(serial):
+        return None
+    raw = serial[len(_STANDALONE_DD_PREFIX) :].strip()
+    if not raw:
+        return None
+    try:
+        _, host, port = normalize_wireless_endpoint(
+            raw,
+            default_port=DD_REMOTE_DEFAULT_PORT,
+            require_port=False,
+        )
+        return host, port
+    except ValueError:
+        return None
 
 _DEFAULT_TRANSPORT_CONFIG_PATH = (
     Path(__file__).resolve().parents[2] / "data" / "transport_config.json"
@@ -236,6 +259,9 @@ class DDRemoteVirtualTransport(TransportAdapter):
             except (DDRemoteProtocolError, OSError):
                 pass
 
+        if is_standalone_ddremote_serial(serial):
+            return None, "image/jpeg"
+
         # Coordinated ADB virtual display capture (`screencap -d <displayId> -p`)
         png = self._adb.capture_screenshot_png(serial, display_id=self._display_id)
         return png, "image/png"
@@ -256,6 +282,8 @@ class DDRemoteVirtualTransport(TransportAdapter):
                     return True
             except DDRemoteProtocolError:
                 pass
+        if is_standalone_ddremote_serial(serial):
+            return False
         return self._adb.tap(serial, x, y, display_id=self._display_id)
 
     def swipe(
@@ -289,6 +317,8 @@ class DDRemoteVirtualTransport(TransportAdapter):
                     return True
             except DDRemoteProtocolError:
                 pass
+        if is_standalone_ddremote_serial(serial):
+            return False
         return self._adb.swipe(
             serial,
             x1,
@@ -318,6 +348,8 @@ class DDRemoteVirtualTransport(TransportAdapter):
                     return True
             except DDRemoteProtocolError:
                 pass
+        if is_standalone_ddremote_serial(serial):
+            return False
         return self._adb.keyevent(serial, keycode, display_id=self._display_id)
 
     def input_text(self, serial: str, text: str) -> bool:
@@ -336,12 +368,15 @@ class DDRemoteVirtualTransport(TransportAdapter):
                     return True
             except DDRemoteProtocolError:
                 pass
+        if is_standalone_ddremote_serial(serial):
+            return False
         return self._adb.input_text(serial, text, display_id=self._display_id)
 
     def launch_app(self, serial: str, component_or_package: str) -> tuple[bool, str]:
         cleaned = component_or_package.strip()
+        standalone = is_standalone_ddremote_serial(serial)
         if (
-            "/" in cleaned
+            (standalone or "/" in cleaned)
             and self._has_dd_session
             and self._host
             and self._token
@@ -354,7 +389,7 @@ class DDRemoteVirtualTransport(TransportAdapter):
                     self._token,
                     self._unlock_grant,
                     "launch",
-                    {"component": cleaned},
+                    {"component": cleaned, "package": cleaned},
                     pinned_spki_sha256=self._pinned_spki,
                 )
                 if ok:
@@ -365,8 +400,14 @@ class DDRemoteVirtualTransport(TransportAdapter):
                 err = data.get("error")
                 if err:
                     return False, f"DD-Remote 拒绝启动 {cleaned}: {err}"
-            except DDRemoteProtocolError:
-                pass
+            except DDRemoteProtocolError as exc:
+                if standalone:
+                    return False, str(exc)
+        if standalone:
+            return (
+                False,
+                "独立 DD-Remote 模式请先完成配对与解锁，且确认手机端虚拟屏引擎已运行",
+            )
         return self._adb.launch_on_display(serial, cleaned, display_id=self._display_id)
 
 
@@ -468,7 +509,16 @@ class TransportManager:
             )
             return host, port
 
-        if allow_adb_forward and record.use_adb_forward:
+        standalone = parse_standalone_ddremote_serial(serial)
+        if standalone:
+            return standalone
+
+        is_usb_device = (
+            device.connection_type == DeviceConnectionType.USB
+            if device is not None
+            else extract_host_from_endpoint(serial) is None
+        )
+        if allow_adb_forward and record.use_adb_forward and is_usb_device:
             forwarded = self._adb.ensure_port_forward(serial, remote_port=record.port)
             if forwarded:
                 return "127.0.0.1", forwarded
@@ -497,6 +547,186 @@ class TransportManager:
                     return w, h
         return 1080, 2400
 
+    def list_standalone_devices(self, existing_hosts: set[str] | None = None) -> list[DeviceInfo]:
+        """Return standalone DD-Remote devices (`ddremote:<host>:<port>`) that need no ADB."""
+        skip = existing_hosts or set()
+        devices: list[DeviceInfo] = []
+        for serial, rec in self._records.items():
+            if not is_standalone_ddremote_serial(serial):
+                continue
+            ep = self._resolve_endpoint(serial, rec, allow_adb_forward=False)
+            if not ep:
+                continue
+            host, port = ep
+            if host in skip:
+                continue
+            conn_type = (
+                DeviceConnectionType.TAILSCALE_WIRELESS
+                if is_tailscale_ip(host)
+                else DeviceConnectionType.LAN_WIRELESS
+            )
+            devices.append(
+                DeviceInfo(
+                    serial=serial,
+                    state=DeviceState.ONLINE,
+                    connection_type=conn_type,
+                    remote_addr=f"{host}:{port}",
+                    model=f"DD-Remote ({host})",
+                    android_version="13+",
+                    resolution="1080x2400",
+                )
+            )
+        return devices
+
+    def get_standalone_device(self, serial: str) -> DeviceInfo | None:
+        if not is_standalone_ddremote_serial(serial):
+            return None
+        for dev in self.list_standalone_devices():
+            if dev.serial == serial:
+                return dev
+        parsed = parse_standalone_ddremote_serial(serial)
+        if not parsed:
+            return None
+        host, port = parsed
+        conn_type = (
+            DeviceConnectionType.TAILSCALE_WIRELESS
+            if is_tailscale_ip(host)
+            else DeviceConnectionType.LAN_WIRELESS
+        )
+        return DeviceInfo(
+            serial=serial,
+            state=DeviceState.ONLINE,
+            connection_type=conn_type,
+            remote_addr=f"{host}:{port}",
+            model=f"DD-Remote ({host})",
+            android_version="13+",
+            resolution="1080x2400",
+        )
+
+    def remove_standalone_device(self, serial: str) -> bool:
+        if serial in self._records:
+            del self._records[serial]
+            self._save_records()
+            self.invalidate_cache(serial)
+            return True
+        return False
+
+    def _resolve_standalone_session(
+        self,
+        serial: str,
+        record: _StoredTransportRecord,
+        *,
+        probe_network: bool = False,
+    ) -> _ResolvedSession:
+        ep = self._resolve_endpoint(serial, record, allow_adb_forward=False)
+        if not ep:
+            st = DeviceTransportStatus(
+                device_serial=serial,
+                preferred_mode=TransportChannel.DD_REMOTE_VIRTUAL,
+                active_channel=TransportChannel.DD_REMOTE_VIRTUAL,
+                android_13_plus=True,
+                active_display_id=record.bound_display_id or 1,
+                active_resolution="1080x2400",
+                detail="独立 DD-Remote 地址无效，请检查主机 IP 与端口",
+                config=record.to_public_config(),
+            )
+            return _ResolvedSession(
+                adapter=self._scrcpy_adapter,
+                status=st,
+                expires_at=time.monotonic() + self._cache_ttl_sec,
+            )
+
+        ep_host, ep_port = ep
+        endpoint_str = f"{ep_host}:{ep_port}"
+        dd_reachable = False
+        dd_unlocked = False
+        spki_hex = record.pinned_spki_sha256
+        dd_status: DDRemoteHostStatus | None = None
+        probe_note: str | None = None
+
+        if record.token and record.unlock_grant:
+            try:
+                dd_status = self._dd.get_status(
+                    ep_host,
+                    ep_port,
+                    record.token,
+                    record.unlock_grant,
+                    pinned_spki_sha256=record.pinned_spki_sha256,
+                )
+                dd_reachable = True
+                dd_unlocked = True
+                if dd_status.spki_sha256:
+                    spki_hex = dd_status.spki_sha256
+            except DDRemoteProtocolError as exc:
+                if exc.status_code == 403 and exc.error_code == "locked":
+                    dd_reachable = True
+                    probe_note = "DD-Remote 会话已锁定，请输入访问密码解锁虚拟屏"
+                elif exc.status_code == 401:
+                    dd_reachable = True
+                    probe_note = "DD-Remote 配对令牌已失效，请重新输入 6 位配对码配对"
+                else:
+                    probe_note = str(exc)
+        elif probe_network or record.token:
+            try:
+                spki_hex = self._dd.probe_spki_sha256(ep_host, ep_port)
+                dd_reachable = True
+            except DDRemoteProtocolError as exc:
+                probe_note = str(exc)
+
+        display_id = (
+            dd_status.display_id
+            if dd_status and dd_status.display_id >= 1
+            else (record.bound_display_id or 1)
+        )
+        res_w = dd_status.width if dd_status and dd_status.width else 1080
+        res_h = dd_status.height if dd_status and dd_status.height else 2400
+        res_str = f"{res_w}x{res_h}"
+
+        detail = (
+            f"独立 DD-Remote 虚拟屏已就绪（{endpoint_str}，displayId={display_id}，无需 ADB）"
+            if dd_unlocked
+            else (
+                probe_note
+                or (
+                    "已完成 DD-Remote 配对，请输入访问密码解锁虚拟屏"
+                    if record.token
+                    else f"独立 DD-Remote 直连待配对（{endpoint_str}），请输入 6 位配对码"
+                )
+            )
+        )
+        st = DeviceTransportStatus(
+            device_serial=serial,
+            preferred_mode=TransportChannel.DD_REMOTE_VIRTUAL,
+            active_channel=TransportChannel.DD_REMOTE_VIRTUAL,
+            android_13_plus=True,
+            dd_remote_installed=True,
+            dd_remote_reachable=dd_reachable,
+            dd_remote_paired=bool(record.token),
+            dd_remote_unlocked=dd_unlocked,
+            dd_remote_endpoint=endpoint_str,
+            spki_sha256=spki_hex,
+            active_display_id=display_id,
+            active_resolution=res_str,
+            detail=detail,
+            config=record.to_public_config(),
+        )
+        adapter = DDRemoteVirtualTransport(
+            self._adb,
+            self._dd,
+            display_id=display_id,
+            resolution=(res_w, res_h),
+            host=ep_host,
+            port=ep_port,
+            token=record.token,
+            unlock_grant=record.unlock_grant,
+            pinned_spki_sha256=spki_hex,
+        )
+        return _ResolvedSession(
+            adapter=adapter,
+            status=st,
+            expires_at=time.monotonic() + self._cache_ttl_sec,
+        )
+
     def _resolve_session(
         self,
         serial: str,
@@ -505,6 +735,8 @@ class TransportManager:
         probe_network: bool = False,
     ) -> _ResolvedSession:
         record = self._get_record(serial)
+        if is_standalone_ddremote_serial(serial):
+            return self._resolve_standalone_session(serial, record, probe_network=probe_network)
         dev = device or self._adb.get_device(serial, include_details=True)
         phys_w, phys_h = (
             self._parse_res_tuple(dev.resolution)
@@ -1039,3 +1271,9 @@ class TransportManager:
             message=msg,
             status=next_status,
         )
+
+    def power_action(self, serial: str) -> bool:
+        """Smart Power button: wake into password unlock screen when off/locked, else sleep."""
+        if is_standalone_ddremote_serial(serial):
+            return self.keyevent(serial, 26)
+        return self._adb.power_or_wake_unlock(serial)

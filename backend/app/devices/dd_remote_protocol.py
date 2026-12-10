@@ -257,6 +257,22 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             )
 
 
+def _format_dd_connect_error(host: str, port: int, exc: OSError) -> str:
+    msg = str(exc)
+    if isinstance(exc, ssl.SSLEOFError) or "UNEXPECTED_EOF_WHILE_READING" in msg:
+        if host == "127.0.0.1":
+            return (
+                f"无法连接 DD-Remote 转发端口 127.0.0.1:{port}（对端立即断开 TLS 握手）："
+                "手机端 DD-Remote 可能未启动、仅监听 Tailscale 网卡而未监听本机 47820，"
+                "请关闭「优先使用 ADB 端口转发」并直接填写手机 IP 后重试。"
+            )
+        return (
+            f"无法连接 DD-Remote 端口 {host}:{port}（对端立即断开 TLS 握手）："
+            "请确认手机 DD-Remote 服务已启动且目标 IP 与端口正确。"
+        )
+    return f"无法连接 DD-Remote 端口 {host}:{port}: {exc}"
+
+
 class DDRemoteProtocolClient:
     """Pure-Python client speaking DD-Remote's HTTPS + WebSocket virtual screen protocol."""
 
@@ -272,7 +288,7 @@ class DDRemoteProtocolClient:
                 raise DDRemoteProtocolError("未能提取 DD-Remote TLS 公钥指纹")
             return conn.peer_spki_sha256
         except OSError as exc:
-            raise DDRemoteProtocolError(f"无法连接 DD-Remote 端口 {host}:{port}: {exc}") from exc
+            raise DDRemoteProtocolError(_format_dd_connect_error(host, port, exc)) from exc
         finally:
             conn.close()
 
@@ -320,9 +336,7 @@ class DDRemoteProtocolClient:
         except DDRemoteProtocolError:
             raise
         except OSError as exc:
-            raise DDRemoteProtocolError(
-                f"DD-Remote 请求 {path} 失败 ({host}:{port}): {exc}"
-            ) from exc
+            raise DDRemoteProtocolError(_format_dd_connect_error(host, port, exc)) from exc
         finally:
             conn.close()
 

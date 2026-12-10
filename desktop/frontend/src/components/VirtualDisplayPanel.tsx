@@ -43,6 +43,8 @@ function channelLabel(ch: TransportChannel): string {
   }
 }
 
+const STANDALONE_OPTION = "__standalone_dd__";
+
 export function VirtualDisplayPanel({
   backendUrl,
   devices,
@@ -50,7 +52,12 @@ export function VirtualDisplayPanel({
   onSelectSerial,
   onTransportChanged,
 }: VirtualDisplayPanelProps) {
-  const activeSerial = selectedSerial || devices[0]?.serial || "";
+  const [standaloneMode, setStandaloneMode] = useState<boolean>(
+    devices.length === 0,
+  );
+  const activeSerial = standaloneMode
+    ? ""
+    : selectedSerial || devices[0]?.serial || "";
   const [status, setStatus] = useState<DeviceTransportStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
@@ -58,7 +65,7 @@ export function VirtualDisplayPanel({
   const [preferredMode, setPreferredMode] = useState<TransportChannel>("auto");
   const [hostInput, setHostInput] = useState<string>("");
   const [portInput, setPortInput] = useState<number>(47820);
-  const [useAdbForward, setUseAdbForward] = useState<boolean>(true);
+  const [useAdbForward, setUseAdbForward] = useState<boolean>(false);
   const [boundDisplayInput, setBoundDisplayInput] = useState<string>("");
 
   const [pairCode, setPairCode] = useState<string>("");
@@ -109,19 +116,33 @@ export function VirtualDisplayPanel({
     void loadTransport(false);
   }, [loadTransport]);
 
+  const resolveTargetSerial = (): string | null => {
+    if (!standaloneMode) {
+      return activeSerial || null;
+    }
+    const cleanHost = hostInput.trim();
+    if (!cleanHost) return null;
+    const cleanPort = Math.min(65535, Math.max(1, Math.trunc(portInput || 47820)));
+    return `ddremote:${cleanHost}:${cleanPort}`;
+  };
+
   const handleSaveConfig = async () => {
-    if (!activeSerial) return;
+    const targetSerial = resolveTargetSerial();
+    if (!targetSerial) {
+      setFeedback({ ok: false, text: "请先填写 DD-Remote 主机 IP 地址" });
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
       const parsedDisplay = boundDisplayInput.trim()
         ? Number(boundDisplayInput.trim())
         : null;
-      const res = await updateDeviceTransportConfig(backendUrl, activeSerial, {
-        preferred_mode: preferredMode,
+      const res = await updateDeviceTransportConfig(backendUrl, targetSerial, {
+        preferred_mode: standaloneMode ? "dd_remote_virtual" : preferredMode,
         host: hostInput.trim() || null,
         port: Math.min(65535, Math.max(1, Math.trunc(portInput || 47820))),
-        use_adb_forward: useAdbForward,
+        use_adb_forward: standaloneMode ? false : useAdbForward,
         bound_display_id:
           parsedDisplay && Number.isFinite(parsedDisplay) && parsedDisplay > 0
             ? Math.trunc(parsedDisplay)
@@ -129,6 +150,10 @@ export function VirtualDisplayPanel({
       });
       applyStatusToForm(res.status);
       setFeedback({ ok: res.success, text: res.message });
+      if (standaloneMode) {
+        setStandaloneMode(false);
+        onSelectSerial(targetSerial);
+      }
       onTransportChanged();
     } catch (err) {
       setFeedback({
@@ -141,7 +166,14 @@ export function VirtualDisplayPanel({
   };
 
   const handlePair = async () => {
-    if (!activeSerial) return;
+    const targetSerial = resolveTargetSerial();
+    if (!targetSerial) {
+      setFeedback({
+        ok: false,
+        text: "独立 DD-Remote 模式请先填写手机的 Tailscale 或局域网 IP 地址",
+      });
+      return;
+    }
     if (!pairCode.trim()) {
       setFeedback({ ok: false, text: "请输入手机 DD-Remote 显示的 6 位配对码" });
       return;
@@ -149,17 +181,21 @@ export function VirtualDisplayPanel({
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await pairDeviceDDRemote(backendUrl, activeSerial, {
+      const res = await pairDeviceDDRemote(backendUrl, targetSerial, {
         code: pairCode.trim(),
         host: hostInput.trim() || null,
         port: portInput || 47820,
-        use_adb_forward: useAdbForward,
+        use_adb_forward: standaloneMode ? false : useAdbForward,
         expected_spki_sha256: expectedSpki.trim() || null,
       });
       applyStatusToForm(res.status);
       setFeedback({ ok: res.success, text: res.message });
       if (res.success) {
         setPairCode("");
+        if (standaloneMode) {
+          setStandaloneMode(false);
+          onSelectSerial(targetSerial);
+        }
         onTransportChanged();
       }
     } catch (err) {
@@ -237,19 +273,28 @@ export function VirtualDisplayPanel({
           <div className="flex items-center gap-1.5 text-xs">
             <Smartphone className="h-3.5 w-3.5 text-slate-400" />
             <select
-              value={activeSerial}
-              onChange={(e) => onSelectSerial(e.target.value)}
+              value={standaloneMode ? STANDALONE_OPTION : activeSerial}
+              onChange={(e) => {
+                if (e.target.value === STANDALONE_OPTION) {
+                  setStandaloneMode(true);
+                  setUseAdbForward(false);
+                  setPreferredMode("dd_remote_virtual");
+                  setStatus(null);
+                } else {
+                  setStandaloneMode(false);
+                  onSelectSerial(e.target.value);
+                }
+              }}
               className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
             >
-              {devices.length === 0 ? (
-                <option value="">暂无已连接设备</option>
-              ) : (
-                devices.map((d) => (
-                  <option key={d.serial} value={d.serial}>
-                    {d.alias || d.model || d.serial} ({d.serial})
-                  </option>
-                ))
-              )}
+              <option value={STANDALONE_OPTION}>
+                + 独立 DD-Remote 直连（无需无线 ADB）
+              </option>
+              {devices.map((d) => (
+                <option key={d.serial} value={d.serial}>
+                  {d.alias || d.model || d.serial} ({d.serial})
+                </option>
+              ))}
             </select>
           </div>
 
@@ -284,9 +329,9 @@ export function VirtualDisplayPanel({
         </div>
       )}
 
-      {!activeSerial ? (
+      {!activeSerial && !standaloneMode ? (
         <div className="rounded-lg border border-dashed border-slate-200 py-6 text-center text-xs text-slate-400">
-          请先连接至少一台 USB 或无线 ADB 设备，即可查看或配置其双通道投屏协议
+          请选择设备或切换至「+ 独立 DD-Remote 直连（无需无线 ADB）」直接配对
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -423,13 +468,14 @@ export function VirtualDisplayPanel({
 
               <label className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5">
                 <span className="text-[11px] text-slate-700">
-                  优先通过 ADB 端口转发直通 `127.0.0.1:47820`（无需开启手机局域网暴露开关）
+                  优先通过 ADB 端口转发直通 `127.0.0.1:47820`（仅 USB 设备建议开启；无线/Tailscale 请关闭直连 IP）
                 </span>
                 <input
                   type="checkbox"
-                  checked={useAdbForward}
+                  disabled={standaloneMode}
+                  checked={standaloneMode ? false : useAdbForward}
                   onChange={(e) => setUseAdbForward(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-blue-600"
+                  className="h-3.5 w-3.5 accent-blue-600 disabled:opacity-40"
                 />
               </label>
 

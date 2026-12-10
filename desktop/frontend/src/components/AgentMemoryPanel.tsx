@@ -7,12 +7,14 @@ import {
   Play,
   RefreshCw,
   Search,
+  Settings2,
   Smartphone,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import type { ActionMemoryEntry, EngineStatusInfo } from "../types/api";
 import { clearMemories, deleteMemory, fetchEngines, fetchMemories } from "../lib/api";
+import { AIConfigModal } from "./AIAgentConfigPanel";
 
 interface AgentMemoryPanelProps {
   backendUrl: string;
@@ -28,6 +30,8 @@ export function AgentMemoryPanel({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState<boolean>(false);
+  const [modalRole, setModalRole] = useState<"all" | "primary" | "vision_fallback">("all");
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -67,51 +71,81 @@ export function AgentMemoryPanel({
     <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
       {/* Top Engine & Platform Matrix */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 font-semibold text-slate-800">
-              <Bot className="h-4 w-4 text-blue-600" />
-              <span className="text-xs">主引擎：Mobilerun</span>
+        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs">
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold text-slate-800">
+                <Bot className="h-4 w-4 text-blue-600" />
+                <span className="text-xs">主引擎：Mobilerun</span>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  mobilerunStatus?.available
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-amber-50 text-amber-700"
+                }`}
+              >
+                {mobilerunStatus?.available ? "已就绪" : "待配置密钥"}
+              </span>
             </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                mobilerunStatus?.available
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-amber-50 text-amber-700"
-              }`}
-            >
-              {mobilerunStatus?.available ? "已就绪" : "待配置密钥"}
-            </span>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              无障碍树优先 + 视觉补充，Token 消耗低、定位精准。
+            </p>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            无障碍树优先 + 视觉补充，Token 消耗低、定位精准。
-          </p>
-          <div className="mt-2 truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
-            {mobilerunStatus?.detail || "检测中..."}
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
+              {mobilerunStatus?.detail || "检测中..."}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setModalRole("primary");
+                setModalOpen(true);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Settings2 className="h-3 w-3" />
+              配置 / 切换
+            </button>
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 font-semibold text-slate-800">
-              <Eye className="h-4 w-4 text-indigo-600" />
-              <span className="text-xs">串行兜底：UI-TARS</span>
+        <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-white p-4 shadow-xs">
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold text-slate-800">
+                <Eye className="h-4 w-4 text-indigo-600" />
+                <span className="text-xs">串行兜底：UI-TARS</span>
+              </div>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  uitarsStatus?.available
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {uitarsStatus?.available ? "兜底就绪" : "按需配置"}
+              </span>
             </div>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                uitarsStatus?.available
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-slate-100 text-slate-600"
-              }`}
-            >
-              {uitarsStatus?.available ? "兜底就绪" : "按需配置"}
-            </span>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              仅当主引擎在游戏 / Canvas / 未标记 Flutter 页面失败时串行接管，严禁并行投票。
+            </p>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            仅当主引擎在游戏 / Canvas / 未标记 Flutter 页面失败时串行接管，严禁并行投票。
-          </p>
-          <div className="mt-2 truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
-            {uitarsStatus?.detail || "XORE_UITARS_API_BASE 未设置"}
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
+              {uitarsStatus?.detail || "未配置视觉兜底端点"}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setModalRole("vision_fallback");
+                setModalOpen(true);
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Settings2 className="h-3 w-3" />
+              配置 / 切换
+            </button>
           </div>
         </div>
 
@@ -279,6 +313,14 @@ export function AgentMemoryPanel({
           </div>
         )}
       </section>
+
+      <AIConfigModal
+        open={modalOpen}
+        initialRole={modalRole}
+        backendUrl={backendUrl}
+        onClose={() => setModalOpen(false)}
+        onUpdated={() => void loadData()}
+      />
     </div>
   );
 }

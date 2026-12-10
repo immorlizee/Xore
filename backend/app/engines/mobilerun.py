@@ -37,7 +37,34 @@ def _load_dotenv_if_present() -> None:
 
 
 def _detect_llm_env() -> dict[str, str | None]:
-    """Detect configured LLM provider, model, api_base, and api_key from env / backend/.env."""
+    """Detect configured LLM provider, model, api_base, and api_key from ai_config.json or env."""
+    try:
+        from app.api.ai_config import load_ai_config
+
+        ai_cfg = load_ai_config()
+        active = next(
+            (p for p in ai_cfg.profiles if p.id == ai_cfg.active_primary_id and p.enabled),
+            None,
+        )
+        local_no_key = bool(active and active.provider in {"self_hosted", "ollama"})
+        has_auth = bool(active and (active.api_key.strip() or local_no_key))
+        if active and active.base_url and has_auth:
+            raw_prov = active.provider.strip()
+            sdk_provider = (
+                raw_prov
+                if raw_prov in {"GoogleGenAI", "OpenAI", "OpenRouter", "Ollama", "OpenAILike"}
+                else "OpenAILike"
+            )
+            return {
+                "provider": sdk_provider,
+                "display_name": active.name,
+                "model": active.model,
+                "api_base": active.base_url,
+                "api_key": active.api_key.strip() or "EMPTY",
+            }
+    except Exception:
+        pass
+
     _load_dotenv_if_present()
     provider = os.environ.get("XORE_LLM_PROVIDER")
     model = os.environ.get("XORE_LLM_MODEL")

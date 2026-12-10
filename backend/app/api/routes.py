@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.api import ws as ws_module
 from app.devices.adb import ADBManager, normalize_wireless_endpoint
-from app.devices.transport import TransportManager
+from app.devices.transport import TransportManager, is_standalone_ddremote_serial
 from app.engines.mobilerun import _detect_llm_env
 from app.engines.uitars import detect_uitars_env
 from app.schemas.action import (
@@ -47,7 +47,11 @@ from app.schemas.transport import (
     VirtualDisplayLaunchRequest,
 )
 from app.services.memory_store import ActionMemoryStore
-from app.services.tailscale_manager import TailscaleManager, is_tailscale_ip
+from app.services.tailscale_manager import (
+    TailscaleManager,
+    extract_host_from_endpoint,
+    is_tailscale_ip,
+)
 from app.services.task_manager import TaskManager
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -79,37 +83,39 @@ def get_health() -> HealthResponse:
 def list_engines() -> list[EngineStatusInfo]:
     llm_cfg = _detect_llm_env()
     mr_ready = bool(llm_cfg["provider"])
+    mr_label = llm_cfg.get("display_name") or llm_cfg["provider"]
     ut_cfg = detect_uitars_env()
     ut_ready = bool(ut_cfg["api_base"])
+    ut_label = ut_cfg.get("display_name") or "OpenAI-Vision"
 
     return [
         EngineStatusInfo(
             engine="auto",
             available=mr_ready or ut_ready,
-            provider=llm_cfg["provider"] or ("OpenAI-Vision" if ut_ready else None),
+            provider=mr_label or (ut_label if ut_ready else None),
             model=llm_cfg["model"] or ut_cfg["model"],
             detail="主引擎 Mobilerun 优先，失败时自动串行切换至 UI-TARS 纯视觉兜底（禁止并行投票）",
         ),
         EngineStatusInfo(
             engine="mobilerun",
             available=mr_ready,
-            provider=llm_cfg["provider"],
+            provider=mr_label,
             model=llm_cfg["model"],
             detail=(
-                f"已配置 {llm_cfg['provider']} / {llm_cfg['model']}"
+                f"已配置 {mr_label} / {llm_cfg['model']}"
                 if mr_ready
-                else "待配置 XORE_LLM_PROVIDER / GEMINI_API_KEY / OPENAI_API_KEY"
+                else "点击右上角「配置 AI」设置主推理模型与 API Key"
             ),
         ),
         EngineStatusInfo(
             engine="ui_tars",
             available=ut_ready,
-            provider="OpenAI-Vision" if ut_ready else None,
+            provider=ut_label if ut_ready else None,
             model=ut_cfg["model"],
             detail=(
-                f"已配置视觉端点 ({ut_cfg['model']})"
+                f"已配置 {ut_label} / {ut_cfg['model']}"
                 if ut_ready
-                else "待配置 XORE_UITARS_API_BASE（仅在无障碍树失效场景作串行兜底）"
+                else "点击右上角「配置 AI」设置视觉兜底端点与 API Key"
             ),
         ),
     ]
@@ -141,6 +147,19 @@ def list_devices(
     ),
 ) -> list[DeviceInfo]:
     devices = adb_manager.list_devices(include_details=details)
+    existing_hosts: set[str] = set()
+    for dev in devices:
+        host = extract_host_from_endpoint(dev.serial)
+        if host:
+            existing_hosts.add(host)
+        if dev.remote_addr:
+            rem_host = extract_host_from_endpoint(dev.remote_addr) or dev.remote_addr
+            if rem_host:
+                existing_hosts.add(rem_host)
+
+    standalone = transport_manager.list_standalone_devices(existing_hosts=existing_hosts)
+    devices.extend(standalone)
+
     if details:
         for dev in devices:
             dev.transport = transport_manager.get_status(
@@ -265,6 +284,18 @@ def connect_wireless_device(payload: WirelessConnectRequest) -> WirelessActionRe
 
 @router.post("/devices/wireless/disconnect", response_model=WirelessActionResponse)
 def disconnect_wireless_device(payload: WirelessDisconnectRequest) -> WirelessActionResponse:
+    if payload.address and is_standalone_ddremote_serial(payload.address.strip()):
+        target = payload.address.strip()
+        removed = transport_manager.remove_standalone_device(target)
+        return WirelessActionResponse(
+            success=removed,
+            address=target,
+            message=(
+                f"已移除独立 DD-Remote 设备 {target}"
+                if removed
+                else f"未找到独立 DD-Remote 设备 {target}"
+            ),
+        )
     ts_config = tailscale_manager.get_config()
     try:
         return adb_manager.disconnect_wireless(
@@ -294,6 +325,8 @@ def enable_device_tcpip(
 def get_device(serial: str) -> DeviceInfo:
     device = adb_manager.get_device(serial, include_details=True)
     if device is None:
+        device = transport_manager.get_standalone_device(serial)
+    if device is None:
         raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
     device.transport = transport_manager.get_status(
         device.serial,
@@ -312,6 +345,8 @@ def get_device_transport(
     ),
 ) -> DeviceTransportStatus:
     device = adb_manager.get_device(serial, include_details=True)
+    if device is None:
+        device = transport_manager.get_standalone_device(serial)
     if device is None:
         raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
     return transport_manager.get_status(serial, device=device, probe_network=probe)
@@ -356,6 +391,8 @@ def launch_app_on_device_transport(
     payload: VirtualDisplayLaunchRequest,
 ) -> TransportActionResponse:
     device = adb_manager.get_device(serial, include_details=False)
+    if device is None:
+        device = transport_manager.get_standalone_device(serial)
     if device is None:
         raise HTTPException(status_code=404, detail=f"Device '{serial}' not found.")
     try:
@@ -456,3 +493,46 @@ def clear_memories(
 ) -> MemoryClearResponse:
     count = memory_store.clear_memories(app_package=app_package)
     return MemoryClearResponse(deleted_count=count)
+
+
+@router.get("/devices/{serial}/ocr")
+def run_device_ocr(serial: str) -> dict[str, object]:
+    """Run singleton GPU/CPU RapidOCR on the device using video-stream frame first."""
+    import time
+
+    from app.api.ws import get_latest_stream_frame_jpeg
+    from app.services.ocr_service import OCRService
+
+    t0 = time.perf_counter()
+    source = "video_stream"
+    frame = get_latest_stream_frame_jpeg(serial)
+    if not frame:
+        source = "transport_capture"
+        frame, _ = transport_manager.capture_frame(serial)
+    capture_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+    if not frame:
+        raise HTTPException(status_code=503, detail=f"Unable to capture frame for '{serial}'.")
+
+    svc = OCRService.instance()
+    items, ocr_sec = svc.recognize_bytes(frame)
+    return {
+        "serial": serial,
+        "frame_source": source,
+        "using_cuda": svc.using_cuda,
+        "active_provider": svc.active_provider,
+        "fallback_reason": svc.fallback_reason,
+        "providers": svc.providers,
+        "capture_ms": capture_ms,
+        "ocr_ms": round(ocr_sec * 1000, 1),
+        "count": len(items),
+        "items": [
+            {
+                "text": it.text,
+                "confidence": round(it.confidence, 3),
+                "center_x": it.center_x,
+                "center_y": it.center_y,
+            }
+            for it in items
+        ],
+    }

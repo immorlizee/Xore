@@ -335,3 +335,50 @@ class ActionMemoryStore:
             for step_line in mem.steps_summary[:8]:
                 lines.append(f"   - {step_line}")
         return "\n".join(lines)
+
+
+_REPLAY_CLICK_RE = re.compile(
+    r"^\[(click|long_press)\]\s*(?P<desc>.*?)\s*\((?P<x>\d+),(?P<y>\d+)\)\s*$"
+)
+_REPLAY_SWIPE_RE = re.compile(
+    r"^\[swipe\]\s*(?P<desc>.*?)\s*\((?P<x1>\d+),(?P<y1>\d+)\)->\((?P<x2>\d+),(?P<y2>\d+)\)\s*$"
+)
+_ANCHOR_QUOTE_RE = re.compile(r"[\"'“「]([^\"'”」]{1,20})[\"'”」]")
+
+
+def parse_exact_replay_steps(entry: ActionMemoryEntry) -> list[dict[str, object]]:
+    """Parse structured replay steps with optional text anchor from a stored ActionMemoryEntry."""
+    parsed: list[dict[str, object]] = []
+    for line in entry.steps_summary:
+        text = line.strip()
+        m_click = _REPLAY_CLICK_RE.match(text)
+        if m_click:
+            desc = m_click.group("desc")
+            anchor_m = _ANCHOR_QUOTE_RE.search(desc)
+            parsed.append(
+                {
+                    "kind": m_click.group(1),
+                    "x": int(m_click.group("x")),
+                    "y": int(m_click.group("y")),
+                    "anchor": anchor_m.group(1).strip() if anchor_m else None,
+                    "desc": desc,
+                }
+            )
+            continue
+        m_swipe = _REPLAY_SWIPE_RE.match(text)
+        if m_swipe:
+            parsed.append(
+                {
+                    "kind": "swipe",
+                    "x1": int(m_swipe.group("x1")),
+                    "y1": int(m_swipe.group("y1")),
+                    "x2": int(m_swipe.group("x2")),
+                    "y2": int(m_swipe.group("y2")),
+                    "anchor": None,
+                    "desc": m_swipe.group("desc"),
+                }
+            )
+            continue
+        # If any step cannot be deterministically parsed, abort full zero-LLM replay
+        return []
+    return parsed

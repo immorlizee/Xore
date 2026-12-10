@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.ai_config import ai_config_router
 from app.api.routes import router as v1_router
 from app.api.ws import ws_router
 
@@ -40,6 +41,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     )
     app.include_router(v1_router)
     app.include_router(ws_router)
+    app.include_router(ai_config_router)
 
     dist_dir = _resolve_frontend_dist(frontend_dist)
     index_file = dist_dir / "index.html"

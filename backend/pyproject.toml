@@ -9,9 +9,16 @@ dependencies = [
     "pydantic>=2.9.0",
     "httpx>=0.27.0",
     "mobilerun>=0.7.5",
+    "rapidocr-onnxruntime>=1.4.0",
 ]
 
 [project.optional-dependencies]
+cuda12 = [
+    "onnxruntime-gpu==1.22.0",
+]
+cuda13 = [
+    "onnxruntime-gpu>=1.30.0",
+]
 dev = [
     "pytest>=8.3.0",
     "httpx>=0.27.0",

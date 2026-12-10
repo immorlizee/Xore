@@ -4,6 +4,7 @@ import {
   Circle,
   Layers,
   Maximize2,
+  Power,
   Smartphone,
   Square,
   Wifi,
@@ -30,19 +31,19 @@ function parseRes(res: string | null): { w: number; h: number } {
 }
 
 /**
- * Map a pointer event on an `object-contain` <img> to exact Android device coordinates.
+ * Map a pointer event on an `object-contain` <canvas> to exact Android device coordinates.
  */
 function mapPointerToDevice(
   e: React.PointerEvent<HTMLDivElement>,
-  img: HTMLImageElement,
+  canvas: HTMLCanvasElement,
   deviceW: number,
   deviceH: number,
 ): { x: number; y: number } | null {
-  const rect = img.getBoundingClientRect();
+  const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
 
-  const natW = img.naturalWidth || deviceW;
-  const natH = img.naturalHeight || deviceH;
+  const natW = canvas.width || deviceW;
+  const natH = canvas.height || deviceH;
   const imgAspect = natW / natH;
   const boxAspect = rect.width / rect.height;
 
@@ -73,6 +74,23 @@ function mapPointerToDevice(
   };
 }
 
+function parseAvcCodecFromKeyframe(annexB: Uint8Array): string {
+  // Look for 00 00 00 01 67 <profile> <compat> <level>
+  for (let i = 0; i + 7 < annexB.length; i++) {
+    if (
+      annexB[i] === 0 &&
+      annexB[i + 1] === 0 &&
+      annexB[i + 2] === 0 &&
+      annexB[i + 3] === 1 &&
+      (annexB[i + 4] & 0x1f) === 7
+    ) {
+      const hex = (n: number) => n.toString(16).padStart(2, "0").toUpperCase();
+      return `avc1.${hex(annexB[i + 5])}${hex(annexB[i + 6])}${hex(annexB[i + 7])}`;
+    }
+  }
+  return "avc1.640020";
+}
+
 export function DeviceScreenCard({
   slotIndex,
   device,
@@ -82,53 +100,157 @@ export function DeviceScreenCard({
   onSelect,
   onActionEvent,
 }: DeviceScreenCardProps) {
-  const [frameUrl, setFrameUrl] = useState<string | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
   const [streamConnected, setStreamConnected] = useState(false);
   const [activeEvent, setActiveEvent] = useState<ActionEvent | null>(null);
   const [streamNaturalRes, setStreamNaturalRes] = useState<string | null>(null);
   const screenWsRef = useRef<WebSocket | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const lastBlobUrlRef = useRef<string | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   const transport = device.transport ?? null;
   const isVirtualScreen = transport?.active_channel === "dd_remote_virtual";
   const effectiveResolution =
-    transport?.active_resolution || streamNaturalRes || device.resolution;
+    transport?.active_resolution || device.resolution || streamNaturalRes;
 
-  // Connect to live screen WebSocket
+  // Connect to live screen WebSocket (H.264 WebCodecs hardware decoding + auto-reconnect)
   useEffect(() => {
     if (device.state !== "device") return;
-    const targetFps = scrcpyConfig.max_fps > 0 ? Math.min(scrcpyConfig.max_fps, 15) : 8;
-    const ws = new WebSocket(
-      toWsUrl(backendUrl, `/api/v1/ws/screen/${encodeURIComponent(device.serial)}?fps=${targetFps}`),
+    const supportsWebCodecs = typeof VideoDecoder !== "undefined";
+    const mode = !isVirtualScreen && supportsWebCodecs ? "h264" : "frame";
+    const targetFps = scrcpyConfig.max_fps > 0 ? Math.min(scrcpyConfig.max_fps, 30) : 15;
+    const wsUrl = toWsUrl(
+      backendUrl,
+      `/api/v1/ws/screen/${encodeURIComponent(device.serial)}?fps=${targetFps}&mode=${mode}`,
     );
-    ws.binaryType = "blob";
-    screenWsRef.current = ws;
 
-    ws.onopen = () => setStreamConnected(true);
-    ws.onclose = () => setStreamConnected(false);
-    ws.onerror = () => setStreamConnected(false);
-    ws.onmessage = (evt) => {
-      if (evt.data instanceof Blob) {
-        const nextUrl = URL.createObjectURL(evt.data);
-        if (lastBlobUrlRef.current) {
-          URL.revokeObjectURL(lastBlobUrlRef.current);
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+    let decoder: VideoDecoder | null = null;
+    let decoderConfigured = false;
+    let frameIndex = 0;
+
+    const drawToCanvas = (source: CanvasImageSource, width: number, height: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas || width <= 0 || height <= 0) return;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(source, 0, 0, width, height);
+        setHasFrame(true);
+      }
+      const nextRes = `${width}x${height}`;
+      setStreamNaturalRes((prev) => (prev === nextRes ? prev : nextRes));
+    };
+
+    const resetDecoder = () => {
+      if (decoder && decoder.state !== "closed") {
+        try {
+          decoder.close();
+        } catch {
+          // ignore
         }
-        lastBlobUrlRef.current = nextUrl;
-        setFrameUrl(nextUrl);
+      }
+      decoder = null;
+      decoderConfigured = false;
+      if (mode === "h264") {
+        decoder = new VideoDecoder({
+          output: (videoFrame) => {
+            drawToCanvas(videoFrame, videoFrame.displayWidth, videoFrame.displayHeight);
+            videoFrame.close();
+          },
+          error: () => {
+            decoderConfigured = false;
+          },
+        });
       }
     };
+
+    const connect = () => {
+      if (disposed) return;
+      resetDecoder();
+      ws = new WebSocket(wsUrl);
+      ws.binaryType = "arraybuffer";
+      screenWsRef.current = ws;
+
+      ws.onopen = () => {
+        if (!disposed) setStreamConnected(true);
+      };
+      ws.onclose = () => {
+        if (disposed) return;
+        setStreamConnected(false);
+        reconnectTimer = window.setTimeout(connect, 1500);
+      };
+      ws.onerror = () => {
+        ws?.close();
+      };
+      ws.onmessage = (evt) => {
+        if (!(evt.data instanceof ArrayBuffer)) return;
+        const bytes = new Uint8Array(evt.data);
+        if (bytes.length < 2) return;
+
+        const tag = bytes[0];
+        // H.264 Annex-B frame: 0x01 = keyframe (SPS+PPS+IDR), 0x00 = delta frame
+        if ((tag === 0x01 || tag === 0x00) && decoder) {
+          const nalPayload = bytes.subarray(1);
+          if (tag === 0x01 && !decoderConfigured) {
+            const codec = parseAvcCodecFromKeyframe(nalPayload);
+            try {
+              decoder.configure({
+                codec,
+                optimizeForLatency: true,
+              });
+              decoderConfigured = true;
+            } catch {
+              return;
+            }
+          }
+          if (!decoderConfigured || decoder.state !== "configured") return;
+          try {
+            decoder.decode(
+              new EncodedVideoChunk({
+                type: tag === 0x01 ? "key" : "delta",
+                timestamp: frameIndex++ * 33_333,
+                data: nalPayload,
+              }),
+            );
+          } catch {
+            // ignore decode glitch until next keyframe
+          }
+          return;
+        }
+
+        // PNG (0x89) or JPEG (0xFF) initial/fallback still frame
+        const mime = tag === 0x89 ? "image/png" : "image/jpeg";
+        void createImageBitmap(new Blob([bytes], { type: mime }))
+          .then((bitmap) => {
+            drawToCanvas(bitmap, bitmap.width, bitmap.height);
+            bitmap.close();
+          })
+          .catch(() => {});
+      };
+    };
+
+    connect();
 
     return () => {
-      ws.close();
+      disposed = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      ws?.close();
       screenWsRef.current = null;
-      if (lastBlobUrlRef.current) {
-        URL.revokeObjectURL(lastBlobUrlRef.current);
-        lastBlobUrlRef.current = null;
+      if (decoder && decoder.state !== "closed") {
+        try {
+          decoder.close();
+        } catch {
+          // ignore
+        }
       }
     };
-  }, [backendUrl, device.serial, device.state, scrcpyConfig.max_fps]);
+  }, [backendUrl, device.serial, device.state, isVirtualScreen, scrcpyConfig.max_fps]);
 
   // Connect to AI ActionEvent WebSocket
   useEffect(() => {
@@ -166,10 +288,10 @@ export function DeviceScreenCard({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     onSelect(device.serial);
-    const img = imgRef.current;
-    if (!img) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     const { w, h } = parseRes(effectiveResolution);
-    const pt = mapPointerToDevice(e, img, w, h);
+    const pt = mapPointerToDevice(e, canvas, w, h);
     if (!pt) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartRef.current = { ...pt, time: Date.now() };
@@ -180,10 +302,10 @@ export function DeviceScreenCard({
     dragStartRef.current = null;
     if (!start) return;
 
-    const img = imgRef.current;
-    if (!img) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
     const { w, h } = parseRes(effectiveResolution);
-    const end = mapPointerToDevice(e, img, w, h) ?? { x: start.x, y: start.y };
+    const end = mapPointerToDevice(e, canvas, w, h) ?? { x: start.x, y: start.y };
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
 
     if (dist < 24) {
@@ -266,32 +388,20 @@ export function DeviceScreenCard({
         </div>
       </div>
 
-      {/* Live Screen + Transparent Overlay (Full Phone Aspect Ratio, No Cropping) */}
+      {/* Live Screen + Transparent Overlay (Portrait 1080x2400 / 9:20) */}
       <div
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={() => {
           dragStartRef.current = null;
         }}
-        className="relative flex h-[430px] w-full cursor-grab items-center justify-center bg-slate-950 select-none active:cursor-grabbing"
+        className="relative flex aspect-[9/20] w-full cursor-grab items-center justify-center bg-slate-950 select-none active:cursor-grabbing"
       >
-        {frameUrl ? (
-          <img
-            ref={imgRef}
-            src={frameUrl}
-            alt={device.serial}
-            draggable={false}
-            onLoad={(ev) => {
-              const nw = ev.currentTarget.naturalWidth;
-              const nh = ev.currentTarget.naturalHeight;
-              if (nw > 0 && nh > 0) {
-                const next = `${nw}x${nh}`;
-                setStreamNaturalRes((prev) => (prev === next ? prev : next));
-              }
-            }}
-            className="h-full w-full object-contain"
-          />
-        ) : (
+        <canvas
+          ref={canvasRef}
+          className={`h-full w-full object-contain ${hasFrame ? "block" : "hidden"}`}
+        />
+        {!hasFrame && (
           <div className="flex flex-col items-center gap-2 text-slate-400">
             <Smartphone className="h-8 w-8 opacity-40" />
             <span className="text-xs">正在加载真机画面...</span>
@@ -302,7 +412,7 @@ export function DeviceScreenCard({
       </div>
 
       {/* Virtual Android Navigation Bar */}
-      <div className="grid shrink-0 grid-cols-3 divide-x divide-slate-200/70 border-t border-slate-100 bg-slate-50/80 text-[11px] font-medium text-slate-600">
+      <div className="grid shrink-0 grid-cols-4 divide-x divide-slate-200/70 border-t border-slate-100 bg-slate-50/80 text-[11px] font-medium text-slate-600">
         <button
           type="button"
           onClick={(e) => {
@@ -338,6 +448,18 @@ export function DeviceScreenCard({
         >
           <Square className="h-3 w-3" />
           <span>多任务</span>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            sendControl({ type: "power" });
+          }}
+          title="电源键（息屏/锁屏时唤醒并进入密码解锁界面，已解锁时息屏）"
+          className="flex items-center justify-center gap-1 py-2 hover:bg-slate-200/70 hover:text-slate-900"
+        >
+          <Power className="h-3 w-3" />
+          <span>电源</span>
         </button>
       </div>
 

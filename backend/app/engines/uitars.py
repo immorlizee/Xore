@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import os
 import re
 from collections.abc import AsyncIterator
@@ -65,8 +66,51 @@ class ParsedUITarsAction:
     duration_ms: int | None = None
 
 
+def compress_vision_frame(
+    frame_bytes: bytes,
+    frame_mime: str,
+    max_side: int = 768,
+    quality: int = 78,
+) -> tuple[bytes, str]:
+    """Guardrail #5: Resize screenshot to max_side=768px JPEG (~35KB) to cut vision tokens >60%."""
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(frame_bytes)) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            if max(w, h) > max_side:
+                rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            rgb.save(out, format="JPEG", quality=quality, optimize=True)
+            return out.getvalue(), "image/jpeg"
+    except Exception:
+        return frame_bytes, frame_mime
+
+
 def detect_uitars_env() -> dict[str, str | None]:
-    """Read UI-TARS Vision API configuration from environment or backend/.env."""
+    """Read UI-TARS Vision API configuration from ai_config.json or environment / backend/.env."""
+    try:
+        from app.api.ai_config import load_ai_config
+
+        ai_cfg = load_ai_config()
+        active = next(
+            (p for p in ai_cfg.profiles if p.id == ai_cfg.active_vision_id and p.enabled),
+            None,
+        )
+        local_no_key = bool(active and active.provider in {"self_hosted", "ollama"})
+        has_auth = bool(active and (active.api_key.strip() or local_no_key))
+        if active and active.base_url and has_auth:
+            return {
+                "api_base": active.base_url,
+                "api_key": active.api_key.strip() or "EMPTY",
+                "model": active.model,
+                "display_name": active.name,
+                "coord_scale": os.environ.get("XORE_UITARS_COORD_SCALE", "1000"),
+            }
+    except Exception:
+        pass
+
     _load_dotenv_if_present()
     api_base = os.environ.get("XORE_UITARS_API_BASE")
     api_key = (
@@ -391,6 +435,7 @@ class UITarsEngine(ControlEngine):
         )
 
         history_notes: list[str] = []
+        extracted_facts: list[str] = []
         owns_client = self._external_client is None
         client = self._external_client or httpx.AsyncClient(timeout=45.0)
 
@@ -407,36 +452,67 @@ class UITarsEngine(ControlEngine):
                     )
                     return
 
-                if self._transport is not None:
-                    frame_bytes, frame_mime = await asyncio.to_thread(
-                        self._transport.capture_frame, request.device_serial
-                    )
-                else:
-                    frame_bytes = await asyncio.to_thread(
-                        self._adb.capture_screenshot_png, request.device_serial
-                    )
-                    frame_mime = "image/png"
+                # 1. Zero-latency H.264 video-stream frame (~50ms) first, fallback to transport/ADB
+                from app.api.ws import get_latest_stream_frame_jpeg
+
+                frame_bytes = await asyncio.to_thread(
+                    get_latest_stream_frame_jpeg, request.device_serial
+                )
+                frame_mime = "image/jpeg"
                 if not frame_bytes:
+                    if self._transport is not None:
+                        frame_bytes, frame_mime = await asyncio.to_thread(
+                            self._transport.capture_frame, request.device_serial
+                        )
+                    else:
+                        frame_bytes = await asyncio.to_thread(
+                            self._adb.capture_screenshot_png, request.device_serial
+                        )
+                        frame_mime = "image/png"
+                if not frame_bytes:
+                    hint_msg = (
+                        f"设备 {request.device_serial} 远端不可达，请在左侧切换至在线设备。"
+                        if request.device_serial.startswith("ddremote:")
+                        else "UI-TARS 无法获取屏幕画面帧（请确认设备在线且屏幕已解锁）。"
+                    )
                     yield ActionEvent(
                         task_id=task_id,
                         device_serial=request.device_serial,
                         step=step + 1,
                         action_type=ActionType.ERROR,
-                        description="UI-TARS 无法通过当前传输通道获取屏幕画面帧。",
+                        description=hint_msg,
                         timestamp=datetime.now(UTC),
                     )
                     return
 
-                # Drain any live human hints injected mid-run
+                # 2. Compress frame to max_side=768px JPEG to reduce vision tokens & upload latency
+                frame_bytes, frame_mime = await asyncio.to_thread(
+                    compress_vision_frame, frame_bytes, frame_mime
+                )
+
+                # Drain live human hints into persistent facts slot so sliding window never drops it
                 queued_hints = self._pending_hints.pop(task_id, [])
                 for h in queued_hints:
-                    history_notes.append(f"[人工纠偏提示]: {h}")
+                    extracted_facts.append(f"人工纠偏:{h}")
 
                 b64_img = base64.b64encode(frame_bytes).decode("ascii")
-                history_block = (
-                    "\nRecent steps:\n" + "\n".join(history_notes[-6:]) if history_notes else ""
+                facts_block = (
+                    "\nKey facts: " + " | ".join(extracted_facts[-6:]) if extracted_facts else ""
                 )
-                user_text = f"Task: {effective_goal}{history_block}"
+                history_block = (
+                    "\nRecent 4 steps:\n" + "\n".join(history_notes[-4:]) if history_notes else ""
+                )
+                wire_lines: list[str] = []
+                if hasattr(self._adb, "get_last_wireframe_summary"):
+                    wire_lines = self._adb.get_last_wireframe_summary(request.device_serial)
+                secure_block = ""
+                if wire_lines:
+                    joined = "\n".join(wire_lines[:35])
+                    secure_block = (
+                        f"\n[Note: Current Android screen has FLAG_SECURE enabled; "
+                        f"screen size is {width}x{height}px. Visible UI elements:]\n{joined}"
+                    )
+                user_text = f"Task: {effective_goal}{facts_block}{history_block}{secure_block}"
 
                 payload: dict[str, Any] = {
                     "model": model,

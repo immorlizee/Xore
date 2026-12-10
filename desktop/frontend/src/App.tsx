@@ -15,6 +15,7 @@ import {
   Network,
   Play,
   Plus,
+  Power,
   RefreshCw,
   Settings,
   Sliders,
@@ -1049,13 +1050,13 @@ export default function App() {
                         </span>
                         <span className="text-[10px] text-slate-400">未连接</span>
                       </div>
-                      <div className="flex h-[430px] flex-col items-center justify-center text-slate-400">
+                      <div className="flex aspect-[9/20] w-full flex-col items-center justify-center text-slate-400">
                         <span className="text-xs">空闲分区</span>
                         <span className="mt-1 text-[11px] text-slate-300">
                           接入 USB 设备后自动填充
                         </span>
                       </div>
-                      <div className="grid grid-cols-3 divide-x divide-slate-200/60 border-t border-slate-100 bg-slate-50/50 text-[11px] text-slate-300">
+                      <div className="grid grid-cols-4 divide-x divide-slate-200/60 border-t border-slate-100 bg-slate-50/50 text-[11px] text-slate-300">
                         <button
                           type="button"
                           disabled
@@ -1082,6 +1083,15 @@ export default function App() {
                         >
                           <Square className="h-3 w-3" />
                           <span>多任务</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled
+                          title="电源键"
+                          className="flex cursor-not-allowed items-center justify-center gap-1 py-2"
+                        >
+                          <Power className="h-3 w-3" />
+                          <span>电源</span>
                         </button>
                       </div>
                     </div>

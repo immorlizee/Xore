@@ -20,9 +20,11 @@ class FallbackControlEngine(ControlEngine):
         self,
         primary: ControlEngine | None = None,
         fallback: ControlEngine | None = None,
+        fast_planner: ControlEngine | None = None,
     ) -> None:
         self._primary = primary or MobilerunEngine()
         self._fallback = fallback or UITarsEngine()
+        self._fast_planner = fast_planner
         self._stopped_tasks: set[str] = set()
         self._active_engine_by_task: dict[str, ControlEngine] = {}
 
@@ -71,13 +73,15 @@ class FallbackControlEngine(ControlEngine):
                     yield ev
                 return
 
-            # EngineMode.AUTO: run primary first; switch to UI-TARS ONLY on primary ERROR/Exception
-            self._active_engine_by_task[task_id] = self._primary
+            # EngineMode.AUTO: run fast pruned-tree planner (or primary) first;
+            # escalate to UI-TARS on dynamic threshold / stagnation / primary ERROR.
+            auto_primary = self._fast_planner or self._primary
+            self._active_engine_by_task[task_id] = auto_primary
             last_step = 0
             primary_error_reason: str | None = None
 
             try:
-                async for ev in self._primary.run_task(task_id, request):
+                async for ev in auto_primary.run_task(task_id, request):
                     last_step = max(last_step, ev.step)
                     if ev.action_type == ActionType.ERROR:
                         primary_error_reason = ev.description
@@ -106,8 +110,8 @@ class FallbackControlEngine(ControlEngine):
                 step=last_step,
                 action_type=ActionType.THINK,
                 description=(
-                    f"[串行兜底] Mobilerun 受阻（{primary_error_reason}），"
-                    "正在串行切换至 UI-TARS 纯视觉引擎继续执行..."
+                    f"[视觉兜底接管] {primary_error_reason} → "
+                    "正在串行切换至视觉引擎 (768px 极速流)..."
                 ),
                 timestamp=datetime.now(UTC),
             )
@@ -140,6 +144,8 @@ class FallbackControlEngine(ControlEngine):
         if active is not None:
             await active.stop_task(task_id)
         else:
+            if self._fast_planner is not None:
+                await self._fast_planner.stop_task(task_id)
             await self._primary.stop_task(task_id)
             await self._fallback.stop_task(task_id)
         return True

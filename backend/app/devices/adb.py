@@ -824,12 +824,47 @@ class ADBManager(DeviceBridge):
             return int(match.group(1)), int(match.group(2))
         return 1080, 2400
 
+    def dump_ui_hierarchy_xml(self, serial: str) -> str | None:
+        """Dump UI hierarchy XML via `uiautomator dump` (works even on FLAG_SECURE windows)."""
+        remote_tmp = "/data/local/tmp/_xore_ui_dump.xml"
+        shell_cmd = (
+            f"uiautomator dump {remote_tmp} >/dev/null 2>&1 && "
+            f"cat {remote_tmp}; rm -f {remote_tmp}"
+        )
+        out = self._run_device_shell(serial, [shell_cmd])
+        if "<hierarchy" in out:
+            return out
+        return None
+
+    def capture_wireframe_fallback(
+        self,
+        serial: str,
+    ) -> tuple[bytes | None, list[str]]:
+        """Synthesize a 1:1 PNG wireframe + element summary when FLAG_SECURE blocks screencap."""
+        xml_text = self.dump_ui_hierarchy_xml(serial)
+        if not xml_text:
+            return None, []
+        width, height = self.get_screen_size(serial)
+        from app.devices.ui_wireframe import synthesize_wireframe_from_xml
+
+        return synthesize_wireframe_from_xml(xml_text, width=width, height=height)
+
+    def get_last_wireframe_summary(self, serial: str) -> list[str]:
+        """Return UI element summary when the latest capture used FLAG_SECURE fallback."""
+        store: dict[str, list[str]] = getattr(self, "_wireframe_summaries", {})
+        return store.get(serial, [])
+
+    def _set_wireframe_summary(self, serial: str, lines: list[str]) -> None:
+        if not hasattr(self, "_wireframe_summaries"):
+            self._wireframe_summaries: dict[str, list[str]] = {}
+        self._wireframe_summaries[serial] = lines
+
     def capture_screenshot_png(
         self,
         serial: str,
         display_id: int | None = None,
     ) -> bytes | None:
-        """Capture PNG screenshot bytes directly from `adb exec-out screencap [-d displayId] -p`."""
+        """Capture PNG screenshot bytes with temp-file and FLAG_SECURE wireframe fallbacks."""
         cmd = [self._adb_path, "-s", serial, "exec-out", "screencap"]
         if display_id is not None and display_id > 0:
             cmd.extend(["-d", str(display_id)])
@@ -842,12 +877,35 @@ class ADBManager(DeviceBridge):
                 check=False,
             )
             if proc.returncode == 0 and proc.stdout.startswith(b"\x89PNG"):
+                self._set_wireframe_summary(serial, [])
                 return proc.stdout
-        except OSError:
-            return None
-        except subprocess.TimeoutExpired:
-            return None
-        return None
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+        # Fallback 1: stage via /data/local/tmp in case exec-out pipe was interrupted
+        remote_png = "/data/local/tmp/_xore_cap.png"
+        disp_arg = f"-d {display_id} " if (display_id is not None and display_id > 0) else ""
+        stage_cmd = (
+            f"screencap {disp_arg}-p {remote_png} 2>/dev/null && "
+            f"cat {remote_png}; rm -f {remote_png}"
+        )
+        try:
+            proc2 = subprocess.run(
+                [self._adb_path, "-s", serial, "exec-out", "sh", "-c", stage_cmd],
+                capture_output=True,
+                timeout=self._timeout,
+                check=False,
+            )
+            if proc2.returncode == 0 and proc2.stdout.startswith(b"\x89PNG"):
+                self._set_wireframe_summary(serial, [])
+                return proc2.stdout
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+        # Fallback 2: FLAG_SECURE window blocks pixel capture -> synthesize 1:1 UI wireframe PNG
+        wire_png, summary = self.capture_wireframe_fallback(serial)
+        self._set_wireframe_summary(serial, summary if wire_png else [])
+        return wire_png
 
     @staticmethod
     def _input_prefix(serial: str, display_id: int | None = None) -> list[str]:
@@ -884,6 +942,28 @@ class ADBManager(DeviceBridge):
         return proc.returncode == 0
 
     def input_text(self, serial: str, text: str, display_id: int | None = None) -> bool:
+        """Input Unicode/Chinese/ASCII text via Mobilerun Portal IME first, fallback to ADB."""
+        import base64
+
+        encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        portal_ime = "com.mobilerun.portal/.input.MobilerunKeyboardIME"
+        # Ensure MobilerunKeyboardIME is enabled & active when typing via Portal
+        cur_ime = self._run_device_shell(
+            serial, ["settings", "get", "secure", "default_input_method"]
+        ).strip()
+        if cur_ime != portal_ime:
+            self._run_device_shell(serial, ["ime", "enable", portal_ime])
+            self._run_device_shell(serial, ["ime", "set", portal_ime])
+
+        portal_cmd = (
+            'content insert --uri "content://com.mobilerun.portal/keyboard/input" '
+            f'--bind base64_text:s:"{encoded}" --bind clear:b:false'
+        )
+        proc_portal = self._run(["-s", serial, "shell", portal_cmd])
+        if proc_portal.returncode == 0 and "error" not in proc_portal.stderr.lower():
+            return True
+
+        # Fallback to native ADB `input text` (ASCII only)
         sanitized = text.replace("\r", "").replace("\n", " ").replace(" ", "%s")
         quoted = "'" + sanitized.replace("'", "'\"'\"'") + "'"
         proc = self._run([*self._input_prefix(serial, display_id), "text", quoted])
@@ -897,3 +977,24 @@ class ADBManager(DeviceBridge):
     ) -> bool:
         proc = self._run([*self._input_prefix(serial, display_id), "keyevent", str(keycode)])
         return proc.returncode == 0
+
+    def is_screen_awake(self, serial: str) -> bool:
+        """Return True if the physical display is awake/ON."""
+        out = self._run_device_shell(serial, ["dumpsys", "power"])
+        if "mWakefulness=Awake" in out or "Display Power: state=ON" in out:
+            return True
+        return False
+
+    def is_keyguard_showing(self, serial: str) -> bool:
+        """Return True if Android/MIUI lockscreen keyguard is currently active."""
+        out = self._run_device_shell(serial, ["dumpsys", "window"])
+        return "isKeyguardShowing=true" in out or "mDreamingLockscreen=true" in out
+
+    def power_or_wake_unlock(self, serial: str) -> bool:
+        """Smart Power button: wake + open password unlock bouncer when off/locked, else sleep."""
+        if not self.is_screen_awake(serial) or self.is_keyguard_showing(serial):
+            self.keyevent(serial, 224)  # KEYCODE_WAKEUP
+            time.sleep(0.35)
+            proc = self._run(["-s", serial, "shell", "wm", "dismiss-keyguard"])
+            return proc.returncode == 0
+        return self.keyevent(serial, 26)  # KEYCODE_POWER

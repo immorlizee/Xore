@@ -67,3 +67,32 @@ def test_adb_input_text_quotes_shell_metacharacters(monkeypatch) -> None:
     assert text_arg.startswith("'") and text_arg.endswith("'")
     assert "\n" not in text_arg
     assert "%s" in text_arg
+
+
+def test_adb_power_or_wake_unlock(monkeypatch) -> None:
+    import subprocess
+
+    adb = ADBManager(adb_path="adb")
+    commands: list[list[str]] = []
+
+    def fake_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        commands.append(args)
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb, "_run", fake_run)
+    monkeypatch.setattr("app.devices.adb.time.sleep", lambda _: None)
+
+    # Case 1: Screen OFF -> KEYCODE_WAKEUP (224) + wm dismiss-keyguard
+    monkeypatch.setattr(adb, "is_screen_awake", lambda _: False)
+    monkeypatch.setattr(adb, "is_keyguard_showing", lambda _: True)
+    assert adb.power_or_wake_unlock("c4afe37a") is True
+    assert commands[0][-2:] == ["keyevent", "224"]
+    assert commands[1][-2:] == ["wm", "dismiss-keyguard"]
+
+    # Case 2: Screen ON and unlocked -> KEYCODE_POWER (26)
+    commands.clear()
+    monkeypatch.setattr(adb, "is_screen_awake", lambda _: True)
+    monkeypatch.setattr(adb, "is_keyguard_showing", lambda _: False)
+    assert adb.power_or_wake_unlock("c4afe37a") is True
+    assert len(commands) == 1
+    assert commands[0][-2:] == ["keyevent", "26"]
