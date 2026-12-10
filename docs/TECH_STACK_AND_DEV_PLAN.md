@@ -111,6 +111,15 @@ d:\workspace\Antigravity\
 3. Evaluate iOS device support (WebDriverAgent / tidevice / Mobilerun iOS path).
 4. Optional browser-only mode serving the built `frontend/` directly from FastAPI.
 
+### Phase 5: Remote Transport, RapidOCR & V3 Supervisory Social Ops Evolution
+1. **Remote Virtual Display & Networking (`docs/V2_REMOTE_VIRTUAL_OCR_PLAN.md`)**: Dual-channel `TransportAdapter` (pure-Python DD-Remote virtual display protocol + Scrcpy/ADB fallback), wireless ADB, and default-enabled soft-degrading Tailscale mesh configuration.
+2. **Five-Layer Supervisory Social Ops Closed Loop (`docs/V3_SUPERVISORY_SOCIAL_OPS_PLAN.md`)**:
+   - Electron system tray daemon + decoupled `SocialAccount ⇄ Device` scheduling (`TimeSlotMutex` time-sliced single-device multi-platform → multi-device 1-to-1 dedicated matrix) targeting **Xiaohongshu (小红书), Douyin (抖音), and Xianyu (闲鱼)**.
+   - **Phase C (M1)**: Layer 1 Account Constitution + `ElizaOS Characterfile` (`Character Card V2` compatible), account workspace file sandbox (arbitrary background `exec` disabled), rate-limit/quiet-hours engine, Layer 5 Attribution Audit Ledger & manual-reset Circuit Breaker, Tray daemon & `[人工审批] ⇄ [受控自动]` mode switch workbench UI.
+   - **Phase D (M2)**: RapidOCR-ONNX screen reading & summarization/comment extraction, multi-source signal collection, 4D `ScorerAgent` (`< 7.0` veto), and morning selection gate (Workbench + Feishu/DingTalk/Telegram).
+   - **Phase E (M3)**: Local Markdown **LLM Wiki** (`facts/` read-only + `insights/` + `SQLite FTS5`) + embedded **`Mem0`** memory hub + External Tooling Bridge (`MCP Client` slot, desktop creative adapters like Jianying/HTML card renderer, mobile tool app chaining) + independent `QAGatekeeperAgent`.
+   - **Phase F (M4)**: Compliance-first publishing (`retry <= 2`), 3-tier `CommentIntentRouter` (standardized rotated replies vs permanent human takeover for complaints/after-sales vs read-only external lead mining), and weekly human review feedback loop.
+
 ---
 
 ## 6. Git Synchronization & Backup Policy

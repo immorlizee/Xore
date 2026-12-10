@@ -79,3 +79,4 @@
 3. **Phase A（组网与无线 ADB）**：在 `backend/` 增加 `TailscaleConfig`（默认开启）与无线 ADB 发现/配对/连接管理，前端增加对应配置项。
 4. **Phase B（DD-Remote 虚拟屏协议桥接）**：接入虚拟屏画面流、输入注入与 `displayId` 绑定，兼容现有 Canvas 高亮叠加层。
 5. **Phase C（RapidOCR 加速层）**：在 `backend/app/engines/` 新增 `ocr_accelerator.py`，接入识别漏斗并在实机 `c4afe37a` 上做耗时与准确率基准测试。
+   > **演进路线重排注记（2026-12-10）**：随 `docs/V3_SUPERVISORY_SOCIAL_OPS_PLAN.md` 正式立项，为贯彻“先立宪法与熔断刹车，再开感知与执行”的监督式闭环原则，新 **Phase C（M1）** 优先交付第一层账号宪法、第五层归属审计熔断器与托盘常驻/单机错峰底座；本项 **RapidOCR 加速层** 已整合入新 **Phase D（M2：第二层只读感知、内容总结/评论提取与选题评分闸门）** 中一并交付。

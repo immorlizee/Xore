@@ -1,8 +1,8 @@
 # 项目实时状态与多窗口交接看板（STATE.md）
 
-> **项目名称**：**Xore**（AI Phone Controller）
-> **最后更新时间**：2026-12-07
-> **当前阶段**：**Phase B（DD-Remote 虚拟屏协议桥接 1A + 2B）已完成** → 统一 `TransportAdapter`（纯 Python 实现 DD-Remote 虚拟屏协议 + 无线 ADB `displayId` 协同，Android 13+ / 无线锁屏启用独立虚拟屏，低版本如 Android 11 `c4afe37a` 自动回退 Scrcpy/ADB 通道，兼容透明 Canvas/SVG 高亮层）与真机验证全绿（下一步：**Phase C — RapidOCR 加速层 4A**）
+> **项目名称**：**Xore**（AI Phone Controller & Supervisory Social Ops System）
+> **最后更新时间**：2026-12-10
+> **当前阶段**：**V3 五层监督式社媒自主运维架构规划已定稿立项**（见 `docs/V3_SUPERVISORY_SOCIAL_OPS_PLAN.md`），前置 Phase B 双通道传输已全绿 → 下一步进入 **Phase C（M1 治理底座：第一层账号宪法 + 第五层归属审计账本与人工复位熔断器 + 账号/设备解耦单机错峰排班 + Electron 系统托盘常驻与双模切换工作台）**
 
 ---
 
@@ -31,15 +31,32 @@
   - 扩展 `ADBManager` 支持 `get_sdk_int`、`is_screen_locked`、`list_virtual_displays`（解析 `dumpsys display`）、`ensure_port_forward`（免暴露局域网直通 `127.0.0.1:47820`）及带 `-d <displayId>` / `--display <displayId>` 的截图、触控与启动指令。
   - 构建统一 `TransportAdapter`（`DDRemoteVirtualTransport` + `ScrcpyAdbTransport`）与 `TransportManager`，完整接入 `/api/v1/ws/screen/{serial}` 实时流、`UITarsEngine` 视觉推理与新增 REST 接口 `/api/v1/devices/{serial}/transport`、`/transport/config`、`/transport/ddremote/{pair,unlock}`、`/transport/launch`。
   - 前端新增 `VirtualDisplayPanel`（集成于「配置与日志」页）、左侧边栏双通道快捷切换、`DeviceScreenCard` 虚拟屏 `#displayId` / `Scrcpy` 徽章，以及 `ActionOverlay` 动态虚拟屏分辨率对齐；真机 `c4afe37a`（Android 11, SDK 30）实测自动无感回退 `scrcpy_adb` 且画面流与叠加层全绿。
+- [x] **V3 架构立项 - 五层监督式社媒自主运维系统定稿（`docs/V3_SUPERVISORY_SOCIAL_OPS_PLAN.md`）**：
+  - 明确三大主力平台（**小红书、抖音、闲鱼**）与双变现引擎（内容涨粉/带货 + 评论区/私信挖线索获客）。
+  - 确立 Electron 系统托盘后台常驻 + `SocialAccount ⇄ Device` 解耦拓扑（前期 1 台设备通过 `TimeSlotMutex` 分时错峰运维多平台，后期零迁移升级为多机 1 机 1 号专机专用）。
+  - 确立五层监督式闭环架构与重排后的 **Phase C (M1) ~ Phase F (M4)** 四阶段实施路线，并锁定核心开源与工程选型：**账号级文件工作区沙箱（后台禁任意动态 `exec`）**、**LLM Wiki 本地 Markdown 知识库（`facts/` 只读与 `insights/` 分离 + `SQLite FTS5`）**、**`ElizaOS Characterfile`（兼容 `Character Card V2`）人格标准**、**`Mem0` 本地嵌入式记忆中枢**，以及**三通道外部辅助工具桥接层（MCP Client 扩展槽 + 剪映/海报渲染桌面适配器 + 手机工具 App 串联协议）**。
 
 ---
 
 ## 3. 下一步待办（新版本演进路线）
-1. **[Phase C - RapidOCR 加速层（4A）]**：在 `backend/app/engines/` 新增 `ocr_accelerator.py`（RapidOCR-ONNX），接入「无障碍树 → 轻量 OCR 直击/上下文注入 → VLM 视觉兜底」三级识别漏斗，并在真机 `c4afe37a` 上完成耗时与准确率基准验证。
-2. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大阶段变更后可按需手动运行 `scripts/backup-gitee.ps1`。
+1. **[Phase C（M1）— 治理底座：账号宪法、工作区沙箱、归属账本、熔断器与托盘常驻]**（当前首要待办）：
+   - 后端建立 `SocialAccount` 与 `Device` 解耦模型、账号级文件工作区沙箱（后台禁任意动态代码执行）及单机多平台 `TimeSlotMutex` 错峰排班器；
+   - 实现第一层 `AccountConstitution` + `ElizaOS Characterfile` 人格底座、频控配额、夜间静默与随机抖动规则引擎，并预留 `MemoryHub` 与 `ExternalToolingBridge` 接口契约；
+   - 实现第五层 `AttributionAuditLedger`（全链路动作归属账本）与 `AccountCircuitBreaker`（连败 2 次/验证码警告/7 日数据跌 >40% 自动熔断，仅限人工确认复位）；
+   - Electron 接入系统托盘常驻后台；前端升级工作台骨架（账号矩阵、归属审计表、`[人工审批] ⇄ [受控自动]` 丝滑模式切换开关与熔断复位面板）。
+2. **[Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门]**：
+   - 在 `backend/app/engines/ocr_accelerator.py` 集成 RapidOCR-ONNX（4A 三级识别漏斗），支持毫秒级识字、博文总结、评论滚动去重提取与自身作品 7 日指标读取，在真机 `c4afe37a` 完成基准验证；
+   - 实现三平台端侧只读采集 + RSS/热榜汇聚、4 维 `ScorerAgent`（`< 7.0` 分否决）与晨间选题放行闸门（工作台 + 飞书/钉钉/Telegram 快捷回复 `1/2/跳过`）。
+3. **[Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回]**：
+   - 落地 LLM Wiki 本地双链 Markdown 知识库（`facts/` 只读商品事实清单 + `insights/` 演进页 + `SQLite FTS5`）与开源 `Mem0` 本地嵌入式记忆中枢；
+   - 实现三平台多版本创作 Agent、外部辅助工具桥接底座（MCP Client 扩展槽 + HTML 小红书卡片渲染器 + 剪映/手机工具 App 串联预留）及独立 `QAGatekeeperAgent` 预检打回机制。
+4. **[Phase F（M4）— 受控执行与进化飞轮：分级发布、评论分流与周度复盘]**：
+   - 官方 API 优先 / 真机草稿预填与人工一键发布（重试 `≤ 2`）、评论/闲鱼咨询意图三分类路由（标准化轮换回复 vs 投诉售后永久锁人工 vs 外部只读挖线索）及周度人工复盘一键反写闭环。
+5. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大架构立项或里程碑完成后可按需手动运行 `scripts/backup-gitee.ps1`。
 
 ---
 
 ## 4. 已知注意事项 / 约束
 - Windows PowerShell 5.1 中禁止使用 `adb exec-out ... > file.png` 重定向二进制文件，内存截图统一走 `ADBManager.capture_screenshot_png`，落盘走 `/sdcard/` + `adb pull`。
 - 严禁并行运行 Mobilerun + UI-TARS 投票；`auto` 模式下 UI-TARS 仅作为串行失败兜底。
+- 严禁绕过 `AccountConstitution`（账号宪法）与 `AttributionAuditLedger`（动作归属账本）执行无归属动作；质疑/投诉/售后类评论永久锁死人工接管；异常熔断触发后必须经人工确认方可复位。
