@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.ai_config import ai_config_router
 from app.api.routes import router as v1_router
+from app.api.social_ops import social_ops_router
 from app.api.ws import ws_router
 
 _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "desktop" / "frontend" / "dist"
@@ -42,6 +43,7 @@ def create_app(frontend_dist: Path | None = None) -> FastAPI:
     app.include_router(v1_router)
     app.include_router(ws_router)
     app.include_router(ai_config_router)
+    app.include_router(social_ops_router)
 
     dist_dir = _resolve_frontend_dist(frontend_dist)
     index_file = dist_dir / "index.html"

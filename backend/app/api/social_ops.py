@@ -1,0 +1,427 @@
+"""FastAPI REST endpoints for V3 Five-Layer Supervisory Social Ops Governance (Phase C)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Query
+
+from app.schemas.social_ops import (
+    AccountApprovalModesUpdateRequest,
+    AccountBindingUpdateRequest,
+    AccountConstitution,
+    ApprovalMode,
+    AuditLogCreateRequest,
+    AuditLogEntry,
+    CharacterCardV2ImportRequest,
+    CircuitBreakerResetRequest,
+    CircuitBreakerStatus,
+    CircuitBreakerTripRequest,
+    ComplianceValidateRequest,
+    ComplianceValidateResponse,
+    ExtensionsStatusResponse,
+    SchedulerSlotsUpdateRequest,
+    SchedulerStatus,
+    SlotCheckRequest,
+    SlotCheckResponse,
+    SocialAccount,
+    SocialAccountCreateRequest,
+    SocialAccountUpdateRequest,
+    SocialPlatform,
+    TaskCategory,
+)
+from app.social_ops.audit_breaker import (
+    AccountCircuitBreaker,
+    AttributionAuditLedger,
+    UnattributedActionError,
+)
+from app.social_ops.constitution import (
+    ConstitutionStore,
+    build_system_prompt_prefix,
+    import_character_card_v2,
+    validate_content_compliance,
+)
+from app.social_ops.memory_hub import LocalEmbeddedMemoryHub
+from app.social_ops.scheduler import SocialAccountRegistry, TimeSlotMutexScheduler
+from app.social_ops.tooling_bridge import ExternalToolingBridge
+from app.social_ops.workspace_sandbox import AccountWorkspaceSandbox, SandboxSecurityError
+
+
+class SocialOpsServices:
+    """Container of governance singletons, replaceable in tests with isolated tmp_path."""
+
+    def __init__(self, data_root: Path | None = None) -> None:
+        if data_root is not None:
+            data_root.mkdir(parents=True, exist_ok=True)
+            self.sandbox = AccountWorkspaceSandbox(base_dir=data_root / "workspaces")
+            self.constitutions = ConstitutionStore(self.sandbox)
+            self.ledger = AttributionAuditLedger(db_path=data_root / "social_ops_audit.db")
+            self.breaker = AccountCircuitBreaker(
+                storage_path=data_root / "circuit_breakers.json",
+                ledger=self.ledger,
+            )
+            self.registry = SocialAccountRegistry(
+                storage_path=data_root / "social_accounts.json",
+                sandbox=self.sandbox,
+                constitution_store=self.constitutions,
+            )
+            self.scheduler = TimeSlotMutexScheduler(
+                storage_path=data_root / "social_scheduler.json",
+                registry=self.registry,
+                breaker=self.breaker,
+            )
+            self.memory_hub = LocalEmbeddedMemoryHub(
+                storage_path=data_root / "social_memory_hub.json"
+            )
+        else:
+            self.sandbox = AccountWorkspaceSandbox()
+            self.constitutions = ConstitutionStore(self.sandbox)
+            self.ledger = AttributionAuditLedger()
+            self.breaker = AccountCircuitBreaker(ledger=self.ledger)
+            self.registry = SocialAccountRegistry(
+                sandbox=self.sandbox,
+                constitution_store=self.constitutions,
+            )
+            self.scheduler = TimeSlotMutexScheduler(
+                registry=self.registry,
+                breaker=self.breaker,
+            )
+            self.memory_hub = LocalEmbeddedMemoryHub()
+        self.tooling_bridge = ExternalToolingBridge(self.sandbox, self.memory_hub)
+
+
+services = SocialOpsServices()
+social_ops_router = APIRouter(prefix="/api/v1/social", tags=["social-ops"])
+
+
+def _get_account_or_404(account_id: str) -> SocialAccount:
+    try:
+        return services.registry.get_account(account_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@social_ops_router.get("/accounts", response_model=list[SocialAccount])
+def list_social_accounts() -> list[SocialAccount]:
+    return services.registry.list_accounts()
+
+
+@social_ops_router.post("/accounts", response_model=SocialAccount)
+def create_social_account(payload: SocialAccountCreateRequest) -> SocialAccount:
+    try:
+        acc = services.registry.create_account(payload)
+    except (ValueError, SandboxSecurityError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    services.ledger.record(
+        AuditLogCreateRequest(
+            device_serial=acc.binding.device_serial or "unbound",
+            account_id=acc.account_id,
+            platform=acc.platform,
+            task_id=f"acct_init_{uuid4().hex[:8]}",
+            task_category=TaskCategory.MAINTENANCE,
+            agent_name="HumanSupervisor",
+            constitution_version=acc.constitution_version,
+            rule_triggered="account_created",
+            input_summary=f"创建账号 {acc.display_name} (@{acc.handle})",
+            output_summary="已初始化独立工作区沙箱与第一层账号宪法 v1",
+            approval_mode=ApprovalMode.MANUAL_APPROVAL,
+            approved_by="operator",
+            status="completed",
+        )
+    )
+    return acc
+
+
+@social_ops_router.get("/accounts/{account_id}", response_model=SocialAccount)
+def get_social_account(account_id: str) -> SocialAccount:
+    return _get_account_or_404(account_id)
+
+
+@social_ops_router.put("/accounts/{account_id}", response_model=SocialAccount)
+def update_social_account(
+    account_id: str,
+    payload: SocialAccountUpdateRequest,
+) -> SocialAccount:
+    _get_account_or_404(account_id)
+    try:
+        return services.registry.update_account(account_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@social_ops_router.delete("/accounts/{account_id}")
+def delete_social_account(account_id: str) -> dict[str, object]:
+    deleted = services.registry.delete_account(account_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"社媒账号不存在: {account_id}")
+    return {"deleted": True, "account_id": account_id}
+
+
+@social_ops_router.put("/accounts/{account_id}/binding", response_model=SocialAccount)
+def update_account_device_binding(
+    account_id: str,
+    payload: AccountBindingUpdateRequest,
+) -> SocialAccount:
+    _get_account_or_404(account_id)
+    try:
+        acc = services.registry.update_binding(account_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    mode_desc = "专机专用独占" if acc.binding.exclusive_dedicated else "错峰共享复用"
+    services.ledger.record(
+        AuditLogCreateRequest(
+            device_serial=acc.binding.device_serial or "unbound",
+            account_id=acc.account_id,
+            platform=acc.platform,
+            task_id=f"bind_{uuid4().hex[:8]}",
+            task_category=TaskCategory.MAINTENANCE,
+            agent_name="HumanSupervisor",
+            constitution_version=acc.constitution_version,
+            rule_triggered="device_binding_updated",
+            input_summary=f"绑定设备: {acc.binding.device_serial or '未绑定'} ({mode_desc})",
+            output_summary="账号与设备解耦映射更新完成",
+            approval_mode=ApprovalMode.MANUAL_APPROVAL,
+            approved_by="operator",
+            status="completed",
+        )
+    )
+    return acc
+
+
+@social_ops_router.put("/accounts/{account_id}/approval-modes", response_model=SocialAccount)
+def update_account_approval_modes(
+    account_id: str,
+    payload: AccountApprovalModesUpdateRequest,
+) -> SocialAccount:
+    _get_account_or_404(account_id)
+    try:
+        acc = services.registry.update_approval_modes(account_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    summary = ", ".join(f"{k.value}={v.value}" for k, v in payload.approval_modes.items())
+    services.ledger.record(
+        AuditLogCreateRequest(
+            device_serial=acc.binding.device_serial or "unbound",
+            account_id=acc.account_id,
+            platform=acc.platform,
+            task_id=f"mode_{uuid4().hex[:8]}",
+            task_category=TaskCategory.MAINTENANCE,
+            agent_name="HumanSupervisor",
+            constitution_version=acc.constitution_version,
+            rule_triggered="approval_mode_switch",
+            input_summary=summary,
+            output_summary="任务审批/受控自动双模状态已切换（投诉/售后保持永久硬锁人工）",
+            approval_mode=ApprovalMode.MANUAL_APPROVAL,
+            approved_by="operator",
+            status="completed",
+        )
+    )
+    return acc
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/constitution",
+    response_model=AccountConstitution,
+)
+def get_account_constitution(account_id: str) -> AccountConstitution:
+    acc = _get_account_or_404(account_id)
+    return services.constitutions.load_or_create(
+        account_id,
+        display_name=acc.display_name,
+        platform=acc.platform,
+        niche=acc.niche,
+    )
+
+
+@social_ops_router.put(
+    "/accounts/{account_id}/constitution",
+    response_model=AccountConstitution,
+)
+def update_account_constitution(
+    account_id: str,
+    payload: AccountConstitution,
+) -> AccountConstitution:
+    acc = _get_account_or_404(account_id)
+    saved = services.constitutions.save_by_human(account_id, payload, bump_version=True)
+    services.registry.sync_constitution_version(account_id, saved.version)
+    services.ledger.record(
+        AuditLogCreateRequest(
+            device_serial=acc.binding.device_serial or "unbound",
+            account_id=acc.account_id,
+            platform=acc.platform,
+            task_id=f"const_{uuid4().hex[:8]}",
+            task_category=TaskCategory.MAINTENANCE,
+            agent_name="HumanSupervisor",
+            constitution_version=saved.version,
+            rule_triggered="constitution_updated",
+            input_summary=f"更新账号宪法与人设 ({saved.character.name})",
+            output_summary=f"宪法已升级至 v{saved.version}（对下游 Agent 强制只读）",
+            approval_mode=ApprovalMode.MANUAL_APPROVAL,
+            approved_by="operator",
+            status="completed",
+        )
+    )
+    return saved
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/character/import-v2",
+    response_model=AccountConstitution,
+)
+def import_account_character_card_v2(
+    account_id: str,
+    payload: CharacterCardV2ImportRequest,
+) -> AccountConstitution:
+    acc = _get_account_or_404(account_id)
+    profile = import_character_card_v2(payload.card)
+    cur = services.constitutions.load_or_create(
+        account_id,
+        display_name=acc.display_name,
+        platform=acc.platform,
+        niche=acc.niche,
+    )
+    merged = cur.model_copy(update={"character": profile})
+    saved = services.constitutions.save_by_human(account_id, merged, bump_version=True)
+    services.registry.sync_constitution_version(account_id, saved.version)
+    return saved
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/constitution/validate",
+    response_model=ComplianceValidateResponse,
+)
+def validate_account_text_compliance(
+    account_id: str,
+    payload: ComplianceValidateRequest,
+) -> ComplianceValidateResponse:
+    acc = _get_account_or_404(account_id)
+    const = services.constitutions.load_or_create(
+        account_id,
+        display_name=acc.display_name,
+        platform=acc.platform,
+        niche=acc.niche,
+    )
+    violations = validate_content_compliance(const, acc.platform, payload.text)
+    prompt_preview = build_system_prompt_prefix(const, acc.platform, scene=payload.scene)
+    return ComplianceValidateResponse(
+        passed=len(violations) == 0,
+        violations=violations,
+        system_prompt_preview=prompt_preview,
+    )
+
+
+@social_ops_router.get("/scheduler/status", response_model=SchedulerStatus)
+def get_scheduler_status() -> SchedulerStatus:
+    return services.scheduler.get_status()
+
+
+@social_ops_router.post("/scheduler/pause", response_model=SchedulerStatus)
+def pause_scheduler() -> SchedulerStatus:
+    return services.scheduler.set_paused(True)
+
+
+@social_ops_router.post("/scheduler/resume", response_model=SchedulerStatus)
+def resume_scheduler() -> SchedulerStatus:
+    return services.scheduler.set_paused(False)
+
+
+@social_ops_router.put("/scheduler/slots", response_model=SchedulerStatus)
+def update_scheduler_slots(payload: SchedulerSlotsUpdateRequest) -> SchedulerStatus:
+    try:
+        return services.scheduler.update_slots(payload.slots)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@social_ops_router.post("/scheduler/check-slot", response_model=SlotCheckResponse)
+def check_scheduler_slot(payload: SlotCheckRequest) -> SlotCheckResponse:
+    _get_account_or_404(payload.account_id)
+    return services.scheduler.check_slot_availability(
+        payload.account_id,
+        payload.device_serial,
+        now_hhmm=payload.now_hhmm,
+    )
+
+
+@social_ops_router.get("/audit-logs", response_model=list[AuditLogEntry])
+def list_audit_logs(
+    account_id: Annotated[str | None, Query()] = None,
+    device_serial: Annotated[str | None, Query()] = None,
+    platform: Annotated[SocialPlatform | None, Query()] = None,
+    task_category: Annotated[TaskCategory | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[AuditLogEntry]:
+    return services.ledger.query(
+        account_id=account_id,
+        device_serial=device_serial,
+        platform=platform,
+        task_category=task_category,
+        status=status,
+        limit=limit,
+    )
+
+
+@social_ops_router.post("/audit-logs", response_model=AuditLogEntry)
+def create_audit_log(payload: AuditLogCreateRequest) -> AuditLogEntry:
+    try:
+        return services.ledger.record(payload)
+    except UnattributedActionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@social_ops_router.get("/circuit-breakers", response_model=list[CircuitBreakerStatus])
+def list_circuit_breakers() -> list[CircuitBreakerStatus]:
+    acc_ids = [a.account_id for a in services.registry.list_accounts()]
+    return services.breaker.list_statuses(acc_ids)
+
+
+@social_ops_router.post(
+    "/circuit-breakers/{account_id}/trip",
+    response_model=CircuitBreakerStatus,
+)
+def trip_circuit_breaker(
+    account_id: str,
+    payload: CircuitBreakerTripRequest,
+) -> CircuitBreakerStatus:
+    acc = _get_account_or_404(account_id)
+    req = payload.model_copy(
+        update={
+            "device_serial": (
+                payload.device_serial
+                if payload.device_serial != "unbound"
+                else (acc.binding.device_serial or "unbound")
+            )
+        }
+    )
+    return services.breaker.trip(account_id, acc.platform, req)
+
+
+@social_ops_router.post(
+    "/circuit-breakers/{account_id}/reset",
+    response_model=CircuitBreakerStatus,
+)
+def manual_reset_circuit_breaker(
+    account_id: str,
+    payload: CircuitBreakerResetRequest,
+) -> CircuitBreakerStatus:
+    acc = _get_account_or_404(account_id)
+    try:
+        return services.breaker.manual_reset(
+            account_id,
+            acc.platform,
+            payload,
+            device_serial=acc.binding.device_serial or "unbound",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@social_ops_router.get("/extensions/status", response_model=ExtensionsStatusResponse)
+def get_social_extensions_status() -> ExtensionsStatusResponse:
+    return services.tooling_bridge.get_status()

@@ -1,17 +1,36 @@
 import type {
+  AccountBindingUpdateRequest,
+  AccountConstitution,
   ActionEvent,
   ActionMemoryEntry,
+  ApprovalMode,
+  AuditLogCreateRequest,
+  AuditLogEntry,
+  CircuitBreakerResetRequest,
+  CircuitBreakerStatus,
+  CircuitBreakerTripRequest,
+  ComplianceValidateResponse,
   DDRemotePairRequest,
   DDRemoteUnlockRequest,
   DeviceInfo,
   DeviceTransportStatus,
   DiscoveredWirelessEndpoint,
   EngineStatusInfo,
+  ExtensionsStatusResponse,
   HealthResponse,
+  SchedulerStatus,
+  SlotCheckRequest,
+  SlotCheckResponse,
+  SocialAccount,
+  SocialAccountCreateRequest,
+  SocialAccountUpdateRequest,
+  SocialPlatform,
   TailscaleConfig,
   TailscaleStatus,
+  TaskCategory,
   TaskRequest,
   TaskResponse,
+  TimeSlotRule,
   TransportActionResponse,
   TransportConfigureRequest,
   VirtualDisplayLaunchRequest,
@@ -364,4 +383,279 @@ export async function launchOnDeviceTransport(
   );
   if (!res.ok) throw new Error(await parseApiError(res, "启动应用至目标屏幕失败"));
   return (await res.json()) as TransportActionResponse;
+}
+
+// --- Phase C: Five-Layer Supervisory Social Ops Governance API ---
+
+export async function fetchSocialAccounts(baseUrl: string): Promise<SocialAccount[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts`);
+  if (!res.ok) throw new Error(await parseApiError(res, "获取社媒账号列表失败"));
+  return (await res.json()) as SocialAccount[];
+}
+
+export async function createSocialAccount(
+  baseUrl: string,
+  payload: SocialAccountCreateRequest,
+): Promise<SocialAccount> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "创建社媒账号失败"));
+  return (await res.json()) as SocialAccount;
+}
+
+export async function updateSocialAccount(
+  baseUrl: string,
+  accountId: string,
+  payload: SocialAccountUpdateRequest,
+): Promise<SocialAccount> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "更新社媒账号失败"));
+  return (await res.json()) as SocialAccount;
+}
+
+export async function deleteSocialAccount(
+  baseUrl: string,
+  accountId: string,
+): Promise<void> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "删除社媒账号失败"));
+}
+
+export async function updateAccountBinding(
+  baseUrl: string,
+  accountId: string,
+  payload: AccountBindingUpdateRequest,
+): Promise<SocialAccount> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/binding`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "更新账号设备绑定失败"));
+  return (await res.json()) as SocialAccount;
+}
+
+export async function updateAccountApprovalModes(
+  baseUrl: string,
+  accountId: string,
+  approvalModes: Partial<Record<TaskCategory, ApprovalMode>>,
+): Promise<SocialAccount> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/approval-modes`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approval_modes: approvalModes }),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "切换审批/自动模式失败"));
+  return (await res.json()) as SocialAccount;
+}
+
+export async function fetchAccountConstitution(
+  baseUrl: string,
+  accountId: string,
+): Promise<AccountConstitution> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/constitution`,
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "读取账号宪法失败"));
+  return (await res.json()) as AccountConstitution;
+}
+
+export async function updateAccountConstitution(
+  baseUrl: string,
+  accountId: string,
+  payload: AccountConstitution,
+): Promise<AccountConstitution> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/constitution`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "保存账号宪法失败"));
+  return (await res.json()) as AccountConstitution;
+}
+
+export async function importCharacterCardV2(
+  baseUrl: string,
+  accountId: string,
+  card: Record<string, unknown>,
+): Promise<AccountConstitution> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/character/import-v2`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ card }),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "导入 Character Card V2 失败"));
+  return (await res.json()) as AccountConstitution;
+}
+
+export async function validateConstitutionText(
+  baseUrl: string,
+  accountId: string,
+  text: string,
+  scene: "post" | "chat" = "post",
+): Promise<ComplianceValidateResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/constitution/validate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, scene }),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "执行宪法合规校验失败"));
+  return (await res.json()) as ComplianceValidateResponse;
+}
+
+export async function fetchSchedulerStatus(baseUrl: string): Promise<SchedulerStatus> {
+  const res = await fetch(`${baseUrl}/api/v1/social/scheduler/status`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取排班器状态失败"));
+  return (await res.json()) as SchedulerStatus;
+}
+
+export async function pauseScheduler(baseUrl: string): Promise<SchedulerStatus> {
+  const res = await fetch(`${baseUrl}/api/v1/social/scheduler/pause`, { method: "POST" });
+  if (!res.ok) throw new Error(await parseApiError(res, "暂停排班失败"));
+  return (await res.json()) as SchedulerStatus;
+}
+
+export async function resumeScheduler(baseUrl: string): Promise<SchedulerStatus> {
+  const res = await fetch(`${baseUrl}/api/v1/social/scheduler/resume`, { method: "POST" });
+  if (!res.ok) throw new Error(await parseApiError(res, "恢复排班失败"));
+  return (await res.json()) as SchedulerStatus;
+}
+
+export async function updateSchedulerSlots(
+  baseUrl: string,
+  slots: TimeSlotRule[],
+): Promise<SchedulerStatus> {
+  const res = await fetch(`${baseUrl}/api/v1/social/scheduler/slots`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slots }),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "更新错峰排班时间片失败"));
+  return (await res.json()) as SchedulerStatus;
+}
+
+export async function checkSchedulerSlot(
+  baseUrl: string,
+  payload: SlotCheckRequest,
+): Promise<SlotCheckResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/social/scheduler/check-slot`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "排班时间片试检失败"));
+  return (await res.json()) as SlotCheckResponse;
+}
+
+export async function fetchAuditLogs(
+  baseUrl: string,
+  filters: {
+    account_id?: string;
+    device_serial?: string;
+    platform?: SocialPlatform;
+    task_category?: TaskCategory;
+    status?: string;
+    limit?: number;
+  } = {},
+): Promise<AuditLogEntry[]> {
+  const params = new URLSearchParams();
+  if (filters.account_id) params.set("account_id", filters.account_id);
+  if (filters.device_serial) params.set("device_serial", filters.device_serial);
+  if (filters.platform) params.set("platform", filters.platform);
+  if (filters.task_category) params.set("task_category", filters.task_category);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${baseUrl}/api/v1/social/audit-logs${qs}`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取归属审计账本失败"));
+  return (await res.json()) as AuditLogEntry[];
+}
+
+export async function createAuditLog(
+  baseUrl: string,
+  payload: AuditLogCreateRequest,
+): Promise<AuditLogEntry> {
+  const res = await fetch(`${baseUrl}/api/v1/social/audit-logs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "写入归属审计记录失败"));
+  return (await res.json()) as AuditLogEntry;
+}
+
+export async function fetchCircuitBreakers(baseUrl: string): Promise<CircuitBreakerStatus[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/circuit-breakers`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取熔断器状态失败"));
+  return (await res.json()) as CircuitBreakerStatus[];
+}
+
+export async function tripCircuitBreaker(
+  baseUrl: string,
+  accountId: string,
+  payload: CircuitBreakerTripRequest,
+): Promise<CircuitBreakerStatus> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/circuit-breakers/${encodeURIComponent(accountId)}/trip`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "触发熔断失败"));
+  return (await res.json()) as CircuitBreakerStatus;
+}
+
+export async function resetCircuitBreaker(
+  baseUrl: string,
+  accountId: string,
+  payload: CircuitBreakerResetRequest,
+): Promise<CircuitBreakerStatus> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/circuit-breakers/${encodeURIComponent(accountId)}/reset`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "人工复位熔断器失败"));
+  return (await res.json()) as CircuitBreakerStatus;
+}
+
+export async function fetchSocialExtensionsStatus(
+  baseUrl: string,
+): Promise<ExtensionsStatusResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/social/extensions/status`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取扩展桥接槽状态失败"));
+  return (await res.json()) as ExtensionsStatusResponse;
 }

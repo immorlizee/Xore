@@ -2,21 +2,32 @@ const { app, BrowserWindow, ipcMain } = require("electron");
 const os = require("node:os");
 const path = require("node:path");
 const { BackendManager } = require("./backend-manager.cjs");
+const { TrayManager } = require("./tray-manager.cjs");
 
 let mainWindow = null;
 let backendManager = null;
+let trayManager = null;
 let lastCpuInfo = null;
+let isQuitting = false;
+
+function showOrCreateMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+}
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    showOrCreateMainWindow();
   });
 }
 
@@ -50,7 +61,7 @@ function createWindow() {
     show: true,
     center: true,
     backgroundColor: "#F3F5F9",
-    title: "Xore — AI Phone Controller",
+    title: "Xore — AI Phone Controller & Supervisory Social Ops",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -76,6 +87,12 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, "..", "frontend", "dist", "index.html"));
   }
 
+  mainWindow.on("close", (event) => {
+    if (trayManager && trayManager.shouldInterceptClose(isQuitting)) {
+      trayManager.interceptClose(event, mainWindow);
+    }
+  });
+
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -92,6 +109,17 @@ app.whenReady().then(() => {
     },
   });
   backendManager.start();
+
+  trayManager = new TrayManager({
+    getMainWindow: () => mainWindow,
+    getBackendBaseUrl: () => (backendManager ? backendManager.baseUrl : "http://127.0.0.1:8765"),
+    onShowWindow: () => showOrCreateMainWindow(),
+    onRequestQuit: () => {
+      isQuitting = true;
+      app.quit();
+    },
+  });
+  trayManager.init();
 
   ipcMain.handle("xore:get-backend-url", () => backendManager.baseUrl);
   ipcMain.handle("xore:get-system-metrics", () => {
@@ -111,22 +139,48 @@ app.whenReady().then(() => {
     return next;
   });
 
+  ipcMain.handle("xore:get-tray-state", () =>
+    trayManager
+      ? trayManager.getState()
+      : {
+          supported: false,
+          closeToTray: false,
+          openAtLogin: false,
+          schedulerPaused: false,
+          alertCount: 0,
+        },
+  );
+  ipcMain.handle("xore:set-close-to-tray", (_event, enabled) =>
+    trayManager ? trayManager.setCloseToTray(enabled) : null,
+  );
+  ipcMain.handle("xore:set-open-at-login", (_event, enabled) =>
+    trayManager ? trayManager.setOpenAtLogin(enabled) : null,
+  );
+  ipcMain.handle("xore:sync-tray-alert-state", (_event, payload) =>
+    trayManager ? trayManager.syncAlertState(payload || {}) : null,
+  );
+
   createWindow();
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
+    showOrCreateMainWindow();
   });
 });
 
 app.on("before-quit", () => {
+  isQuitting = true;
+  if (trayManager) {
+    trayManager.destroy();
+  }
   if (backendManager) {
     backendManager.stop();
   }
 });
 
 app.on("window-all-closed", () => {
+  if (trayManager && trayManager.getState().closeToTray && !isQuitting) {
+    return;
+  }
   if (process.platform !== "darwin") {
     app.quit();
   }

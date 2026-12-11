@@ -11,4 +11,8 @@ contextBridge.exposeInMainWorld("xore", {
       ipcRenderer.removeListener("xore:backend-log", listener);
     };
   },
+  getTrayState: () => ipcRenderer.invoke("xore:get-tray-state"),
+  setCloseToTray: (enabled) => ipcRenderer.invoke("xore:set-close-to-tray", enabled),
+  setOpenAtLogin: (enabled) => ipcRenderer.invoke("xore:set-open-at-login", enabled),
+  syncTrayAlertState: (payload) => ipcRenderer.invoke("xore:sync-tray-alert-state", payload),
 });

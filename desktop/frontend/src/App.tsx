@@ -18,6 +18,8 @@ import {
   Power,
   RefreshCw,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Square,
@@ -31,6 +33,7 @@ import type {
   DeviceInfo,
   EngineMode,
   HealthResponse,
+  SchedulerStatus,
   ScrcpyConfig,
   SystemMetrics,
   TailscaleStatus,
@@ -43,6 +46,7 @@ import {
   enableDeviceTcpip,
   fetchDevices,
   fetchHealth,
+  fetchSchedulerStatus,
   fetchTailscaleStatus,
   resolveBackendUrl,
   sendTaskHint,
@@ -52,10 +56,11 @@ import {
   updateDeviceTransportConfig,
 } from "./lib/api";
 import { DeviceScreenCard } from "./components/DeviceScreenCard";
-import { AgentMemoryPanel } from "./components/AgentMemoryPanel";
-import { TaskHistoryPanel } from "./components/TaskHistoryPanel";
 import { NetworkConfigPanel } from "./components/NetworkConfigPanel";
 import { VirtualDisplayPanel } from "./components/VirtualDisplayPanel";
+import { SocialWorkbenchPanel } from "./components/SocialWorkbenchPanel";
+import { ScheduleAndAuditPanel } from "./components/ScheduleAndAuditPanel";
+import { ConstitutionEditorPanel } from "./components/ConstitutionEditorPanel";
 
 type NavTab = "mirror" | "agent" | "workflow" | "logs";
 
@@ -66,6 +71,7 @@ export default function App() {
   const [backendUrl, setBackendUrl] = useState<string>("http://127.0.0.1:8765");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [tailscaleStatus, setTailscaleStatus] = useState<TailscaleStatus | null>(null);
+  const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [selectedSerial, setSelectedSerial] = useState<string | null>(null);
   const [autoJoin, setAutoJoin] = useState<boolean>(true);
@@ -139,14 +145,28 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [h, list, ts] = await Promise.all([
+      const [h, list, ts, sched] = await Promise.all([
         fetchHealth(backendUrl),
         fetchDevices(backendUrl, true),
         fetchTailscaleStatus(backendUrl).catch(() => null),
+        fetchSchedulerStatus(backendUrl).catch(() => null),
       ]);
       setHealth(h);
       setDevices(list);
       if (ts) setTailscaleStatus(ts);
+      if (sched) {
+        setSchedulerStatus(sched);
+        if (window.xore?.syncTrayAlertState) {
+          void window.xore.syncTrayAlertState({
+            schedulerPaused: sched.paused,
+            alertCount: sched.tripped_accounts,
+            notifyMessage:
+              sched.tripped_accounts > 0
+                ? `检测到 ${sched.tripped_accounts} 个社媒账号触发异常熔断，请前往自主工作台人工确认复位。`
+                : undefined,
+          });
+        }
+      }
       setSelectedSerial((prev) => {
         if (prev && list.some((d) => d.serial === prev)) return prev;
         return list[0]?.serial ?? null;
@@ -440,6 +460,33 @@ export default function App() {
                     : "Tailscale 已关闭"}
               </button>
             )}
+            {schedulerStatus && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("agent")}
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                  schedulerStatus.tripped_accounts > 0
+                    ? "bg-rose-100 text-rose-700 hover:bg-rose-200"
+                    : schedulerStatus.paused
+                      ? "bg-amber-50 text-amber-700 hover:bg-amber-100"
+                      : "bg-sky-50 text-sky-700 hover:bg-sky-100"
+                }`}
+              >
+                {schedulerStatus.tripped_accounts > 0 ? (
+                  <>
+                    <ShieldAlert className="h-3 w-3" />
+                    {schedulerStatus.tripped_accounts} 账号熔断待复位
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-3 w-3" />
+                    {schedulerStatus.paused
+                      ? "后台排班已暂停"
+                      : `社媒守护中 (${schedulerStatus.total_accounts} 号)`}
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -474,8 +521,8 @@ export default function App() {
       <nav className="flex h-11 shrink-0 items-center gap-1 border-b border-slate-200/80 bg-white px-4">
         {[
           { id: "mirror" as const, label: "手机投屏", icon: MonitorSmartphone },
-          { id: "agent" as const, label: "AI 智能体", icon: Bot },
-          { id: "workflow" as const, label: "任务编排/脚本", icon: Layers },
+          { id: "agent" as const, label: "AI 自主工作台", icon: Bot },
+          { id: "workflow" as const, label: "排班与归属审计", icon: Layers },
           { id: "logs" as const, label: "配置与日志", icon: Terminal },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -1102,17 +1149,22 @@ export default function App() {
           </main>
         </div>
       ) : activeTab === "agent" ? (
-        <AgentMemoryPanel
+        <SocialWorkbenchPanel
           backendUrl={backendUrl}
+          devices={devices}
           onUseInstruction={handleApplyInstructionFromTab}
+          onGovernanceChanged={() => void refreshAll()}
         />
       ) : activeTab === "workflow" ? (
-        <TaskHistoryPanel
+        <ScheduleAndAuditPanel
           backendUrl={backendUrl}
+          devices={devices}
           onRerunInstruction={handleApplyInstructionFromTab}
+          onSchedulerChanged={() => void refreshAll()}
         />
       ) : (
         <div className="flex-1 space-y-3 overflow-auto p-4">
+          <ConstitutionEditorPanel backendUrl={backendUrl} />
           <NetworkConfigPanel
             backendUrl={backendUrl}
             onDevicesChanged={() => void refreshAll()}

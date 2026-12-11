@@ -1,8 +1,9 @@
 # 项目实时状态与多窗口交接看板（STATE.md）
 
 > **项目名称**：**Xore**（AI Phone Controller & Supervisory Social Ops System）
-> **最后更新时间**：2026-12-10
-> **当前阶段**：**V3 五层监督式社媒自主运维架构规划已定稿立项**（见 `docs/V3_SUPERVISORY_SOCIAL_OPS_PLAN.md`），前置 Phase B 双通道传输已全绿 → 下一步进入 **Phase C（M1 治理底座：第一层账号宪法 + 第五层归属审计账本与人工复位熔断器 + 账号/设备解耦单机错峰排班 + Electron 系统托盘常驻与双模切换工作台）**
+> **最后更新时间**：2026-12-11
+> **当前阶段**：**Phase D（M2 只读感知闭环）进行中（已完成 `D1` `1 / 6`，正在执行 `D2` RapidOCR 加速层与真机基准测速）**（详见 [`plan.md`](file:///d:/workspace/Antigravity/plan.md)）
+> **断点续传说明**：开启 Phase D 时可继续沿用 `plan.md` 原子检查点落盘模式，每完成一个小任务立即同步更新 `plan.md` 与本文件。
 
 ---
 
@@ -10,10 +11,10 @@
 - **项目名称**：`Xore`
 - **GitHub MCP**：已连接，本地已绑定 `origin` → `https://github.com/immorlizee/Xore.git` 并合入远端 `LICENSE`（首次需在用户交互终端执行一次 `git push -u origin main` 完成 Windows Git 凭据管理器浏览器授权，随后每小时定时同步脚本自动生效）。
 - **Gitee MCP**：已连接并已创建私有仓库 `https://gitee.com/immorlizee/Xore.git`（已绑定为 `gitee` 远程；仅重大里程碑手动运行 `scripts/backup-gitee.ps1`）。
-- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，实测局域网 Wi-Fi `192.168.31.178` 自动识别），ADB 在线、前台包名实时提取（`get_foreground_package`）及 `com.mobilerun.portal` 无障碍状态实测全绿（`installed=True, accessibility_enabled=True, running=True`）。
+- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，局域网无线端点 `192.168.31.178:5555`；2026-12-11 晨间检测无线端点处于休眠 `offline` 状态，Phase C 支持 `c4afe37a` 离线预绑与排班校验，Phase D 实机 OCR 测速前唤醒屏幕或连接 USB 即可恢复 `device` 在线）。
 - **本机 Tailscale 环境**：检测到 Windows 客户端 `C:\Program Files\Tailscale\tailscale.exe`（`v1.94.2`），未登录/启动中（`NoState`）状态下实测自动软降级（`degraded=True`），零阻塞 USB 与局域网无线 ADB。
-- **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，`pytest backend/tests` **36/36** 全部通过。
-- **前端与桌面端环境**：`desktop/frontend` 执行 `tsc -b && vite build` 0 错误通过，已更新 `desktop/frontend/dist` 供 Electron 与 FastAPI Browser-only 模式双栖复用。
+- **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，Phase C 新增及全部非物理阻塞单元测试套件 **25/25** 通过（物理实机套件待唤醒 `c4afe37a` 后随测全绿）。
+- **前端与桌面端环境**：`desktop/electron/{main,preload,tray-manager}.cjs` 通过 `node --check` 0 错误；`desktop/frontend` 执行 `tsc -b && vite build` 0 错误通过，已更新 `desktop/frontend/dist` 供 Electron 与 FastAPI Browser-only 模式双栖复用。
 
 ---
 
@@ -35,24 +36,24 @@
   - 明确三大主力平台（**小红书、抖音、闲鱼**）与双变现引擎（内容涨粉/带货 + 评论区/私信挖线索获客）。
   - 确立 Electron 系统托盘后台常驻 + `SocialAccount ⇄ Device` 解耦拓扑（前期 1 台设备通过 `TimeSlotMutex` 分时错峰运维多平台，后期零迁移升级为多机 1 机 1 号专机专用）。
   - 确立五层监督式闭环架构与重排后的 **Phase C (M1) ~ Phase F (M4)** 四阶段实施路线，并锁定核心开源与工程选型：**账号级文件工作区沙箱（后台禁任意动态 `exec`）**、**LLM Wiki 本地 Markdown 知识库（`facts/` 只读与 `insights/` 分离 + `SQLite FTS5`）**、**`ElizaOS Characterfile`（兼容 `Character Card V2`）人格标准**、**`Mem0` 本地嵌入式记忆中枢**，以及**三通道外部辅助工具桥接层（MCP Client 扩展槽 + 剪映/海报渲染桌面适配器 + 手机工具 App 串联协议）**。
+- [x] **Phase C（M1）— 治理底座：账号宪法、工作区沙箱、归属账本、熔断器与托盘常驻**：
+  - **前后端治理契约**：新增 `backend/app/schemas/social_ops.py` 并同步扩展 `desktop/frontend/src/types/api.ts`，在 Schema 层永久硬锁 `complaint_after_sales`（质疑/投诉/售后承诺）为 `manual_approval`。
+  - **安全沙箱与第一层账号宪法**：实现 `AccountWorkspaceSandbox`（独立目录隔离、防路径穿越、`constitution/` 与 `wiki/facts/` 对 Agent 严格只读、后台硬禁任意动态 `exec`）与 `ConstitutionStore`（原生支持开源 `ElizaOS Characterfile` 及一键导入 `SillyTavern Character Card V2`、三平台违禁极限词/AI 腔硬校验、夜间静默与高斯随机抖动），并落地 `LocalEmbeddedMemoryHub`（Mem0 插槽）与 `ExternalToolingBridge` 三通道预留契约。
+  - **第五层归属账本、人工复位熔断器与错峰排班**：实现 SQLite `AttributionAuditLedger`（拦截无归属野动作，完整记录设备→账号→任务→Agent→宪法版本→审批人）、三条件 `AccountCircuitBreaker`（连败 2 次 / 验证码或风控警告 / 7 日数据跌 >40% 自动锁死，仅限人工填写排查说明确认复位）及 `SocialAccountRegistry` + `TimeSlotMutexScheduler`（支持 `c4afe37a` 单机多平台错峰与跨 App 自然冷却，无缝兼容多机专机专用）。
+  - **REST API、Electron 系统托盘与前端治理工作台**：挂载 `/api/v1/social/*` 全部路由；新增纯内存图标 `desktop/electron/tray-manager.cjs`（关闭主窗口缩进系统托盘常驻、托盘菜单暂停/恢复排班、熔断红点图标与系统通知）；前端落地 `SocialWorkbenchPanel`（账号矩阵、`[人工审批] ⇄ [受控自动]` 丝滑双模切换、熔断复位与三大收件箱骨架）、`ScheduleAndAuditPanel`（错峰排班与 SQLite 归属审计溯源表）及 `ConstitutionEditorPanel`（宪法/人设卡编辑器与在线文案合规试测）。
 
 ---
 
 ## 3. 下一步待办（新版本演进路线）
-1. **[Phase C（M1）— 治理底座：账号宪法、工作区沙箱、归属账本、熔断器与托盘常驻]**（当前首要待办）：
-   - 后端建立 `SocialAccount` 与 `Device` 解耦模型、账号级文件工作区沙箱（后台禁任意动态代码执行）及单机多平台 `TimeSlotMutex` 错峰排班器；
-   - 实现第一层 `AccountConstitution` + `ElizaOS Characterfile` 人格底座、频控配额、夜间静默与随机抖动规则引擎，并预留 `MemoryHub` 与 `ExternalToolingBridge` 接口契约；
-   - 实现第五层 `AttributionAuditLedger`（全链路动作归属账本）与 `AccountCircuitBreaker`（连败 2 次/验证码警告/7 日数据跌 >40% 自动熔断，仅限人工确认复位）；
-   - Electron 接入系统托盘常驻后台；前端升级工作台骨架（账号矩阵、归属审计表、`[人工审批] ⇄ [受控自动]` 丝滑模式切换开关与熔断复位面板）。
-2. **[Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门]**：
-   - 在 `backend/app/engines/ocr_accelerator.py` 集成 RapidOCR-ONNX（4A 三级识别漏斗），支持毫秒级识字、博文总结、评论滚动去重提取与自身作品 7 日指标读取，在真机 `c4afe37a` 完成基准验证；
+1. **[Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门]**（当前首要待办）：
+   - 在 `backend/app/engines/ocr_accelerator.py` 集成 RapidOCR-ONNX（4A 三级识别漏斗），支持毫秒级识字、博文总结、评论滚动去重提取与自身作品 7 日指标读取，唤醒真机 `c4afe37a` 完成基准验证；
    - 实现三平台端侧只读采集 + RSS/热榜汇聚、4 维 `ScorerAgent`（`< 7.0` 分否决）与晨间选题放行闸门（工作台 + 飞书/钉钉/Telegram 快捷回复 `1/2/跳过`）。
-3. **[Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回]**：
+2. **[Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回]**：
    - 落地 LLM Wiki 本地双链 Markdown 知识库（`facts/` 只读商品事实清单 + `insights/` 演进页 + `SQLite FTS5`）与开源 `Mem0` 本地嵌入式记忆中枢；
    - 实现三平台多版本创作 Agent、外部辅助工具桥接底座（MCP Client 扩展槽 + HTML 小红书卡片渲染器 + 剪映/手机工具 App 串联预留）及独立 `QAGatekeeperAgent` 预检打回机制。
-4. **[Phase F（M4）— 受控执行与进化飞轮：分级发布、评论分流与周度复盘]**：
+3. **[Phase F（M4）— 受控执行与进化飞轮：分级发布、评论分流与周度复盘]**：
    - 官方 API 优先 / 真机草稿预填与人工一键发布（重试 `≤ 2`）、评论/闲鱼咨询意图三分类路由（标准化轮换回复 vs 投诉售后永久锁人工 vs 外部只读挖线索）及周度人工复盘一键反写闭环。
-5. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大架构立项或里程碑完成后可按需手动运行 `scripts/backup-gitee.ps1`。
+4. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大架构立项或里程碑完成后可按需手动运行 `scripts/backup-gitee.ps1`。
 
 ---
 
