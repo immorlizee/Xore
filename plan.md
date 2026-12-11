@@ -11,15 +11,15 @@
 ## 0. 当前断点进度总览
 
 - **所属阶段**：Phase D（M2 只读感知闭环：RapidOCR-ONNX 读屏加速、三平台只读巡检 + RSS/热榜多源采集、4 维选题评分否决器 `< 7.0` 丢弃、潜客线索入库与晨间选题放行闸门）
-- **当前待执行检查点**：`D4`
-- **已完成进度**：`3 / 6`
+- **当前待执行检查点**：`D5`
+- **已完成进度**：`4 / 6`
 
 | 检查点 | 模块范围 | 状态 | 独立验收门禁 |
 | --- | --- | --- | --- |
 | **D1** | 前后端数据契约对齐（扩展 `schemas/social_ops.py` & `types/api.ts`） | `[x]` 已完成（`ruff` + `tsc -b` 全绿） | `ruff check` + `tsc -b` |
 | **D2** | `ocr_accelerator.py`（RapidOCR 读屏总结、评论去重、风控检测、7日指标）+ 真机基准测速 | `[x]` 已完成（14/14 单元测试通过，真机测速 ~717ms，CPU 优雅降级就绪） | `pytest test_ocr_accelerator.py` + 真机实测 |
 | **D3** | `collector.py` 多源只读采集器 + `scorer.py` 4 维评分否决器（`< 7.0` 丢弃）与潜客线索入库 | `[x]` 已完成（11/11 单元测试通过，SSRF 防护、4D 评分与沙箱入库全绿） | `pytest test_social_collector_scorer.py` |
-| **D4** | 飞书/钉钉/Telegram 通知适配器 + 晨间选题放行闸门（`1/2/跳过`）+ `/api/v1/social/*` 路由扩展 | `[ ]` 待执行 | `pytest test_social_perception_api.py` |
+| **D4** | 飞书/钉钉/Telegram 通知适配器 + 晨间选题放行闸门（`1/2/跳过`）+ `/api/v1/social/*` 路由扩展 | `[x]` 已完成（7/7 接口测试通过，IM 机器人加签、批次推送与快捷拍板全绿） | `pytest test_social_perception_api.py` |
 | **D5** | 前端 Phase D API 客户端封装 + `PerceptionAndChannelConfigPanel.tsx`（OCR 测速 & IM/RSS 配置） | `[ ]` 待执行 | `tsc -b` |
 | **D6** | `SocialWorkbenchPanel.tsx` 晨间选题放行箱与潜客库激活 + `vite build` + 真机全链路验收 | `[ ]` 待执行 | `ruff` + 全量 `pytest` + `vite build` |
 
@@ -78,27 +78,22 @@
 
 ---
 
-### [ ] Checkpoint D4 — 晨间选题闸门、飞书/钉钉/Telegram 通知适配器与 REST API
+### [x] Checkpoint D4 — 晨间选题闸门、飞书/钉钉/Telegram 通知适配器与 REST API
 - **目标**：打通「人机协同决策点 #1」：生成每日 Top 2~3 高分选题简报，同步推送工作台与飞书/钉钉/Telegram，并支持 `1 / 2 / 跳过` 确认闭环。
 - **产出/修改文件**：
   1. 新建 `backend/app/social_ops/notifiers.py`（`SocialNotifierHub`）：
-     - 支持飞书自定义机器人 Webhook（含可选签名校验）、钉钉自定义机器人 Webhook（含 HMAC-SHA256 timestamp 加签）、Telegram Bot `sendMessage`；
-     - 本地持久化配置 `backend/data/social_notifiers.json`（API 返回时对 Webhook 密钥/Bot Token 自动脱敏），未启用时优雅软降级为纯本地工作台通知。
+     - 支持飞书自定义机器人 Webhook（含签名校验）、钉钉自定义机器人 Webhook（含 HMAC-SHA256 timestamp 加签）、Telegram Bot `sendMessage`；
+     - 本地持久化配置 `backend/data/social_notifiers.json`（对密钥/Token 自动脱敏），未启用时优雅软降级为本地工作台通知；
+     - 格式化生成晨间选题 Top 3 推荐卡片。
   2. 新建 `backend/app/social_ops/morning_gate.py`（`MorningSelectionGate`）：
      - 为指定账号从 `queued_for_gate` 高分信号中按总分排序选取 Top 3 生成 `MorningGateBatch`（编号 `#1`, `#2`, `#3`），并推送通知；
-     - `apply_operator_reply(batch_id, reply_text, operator)`：解析 `"1"`, `"2"`, `"1,2"`, `"放行1"`, `"跳过"` 等指令，更新信号状态为 `approved_for_production` 或 `skipped`，全程写入 `AttributionAuditLedger`。
-  3. 扩展 `backend/app/api/social_ops.py`：
-     - `GET /ocr/status`, `POST /ocr/benchmark/{device_serial}`
-     - `GET /rss-sources`, `PUT /rss-sources`
-     - `POST /accounts/{account_id}/perception/collect-and-score`
-     - `GET /accounts/{account_id}/signals`, `GET /accounts/{account_id}/leads`
-     - `POST /accounts/{account_id}/metrics-7d/evaluate`
-     - `GET /morning-gate/batches`, `POST /accounts/{account_id}/morning-gate/push`, `POST /morning-gate/{batch_id}/decide`
-     - `GET /notifiers/config`, `PUT /notifiers/config`, `POST /notifiers/test`
-  4. 新建接口测试 `backend/tests/test_social_perception_api.py`。
-- **验收命令**：
-  - `backend\.venv\Scripts\ruff.exe check backend`
-  - `backend\.venv\Scripts\pytest.exe backend/tests/test_social_perception_api.py`
+     - `apply_decision(batch_id, req)`：解析 `"1"`, `"2"`, `"1,2"`, `"放行1"`, `"跳过"` 等指令，更新信号状态为 `approved_for_production` 或 `skipped`，全程写入 `AttributionAuditLedger`。
+  3. 扩展 `backend/app/api/social_ops.py`：挂载 OCR 状态与测速、RSS 源管理、多源感知采集评分、信号/潜客查询、7日指标体检与熔断联动、晨间批次推送/放行决策、IM 通知配置/连通性测试等 13 个接口。
+  4. 新建接口测试 `backend/tests/test_social_perception_api.py`（7/7 全绿）。
+- **验收通过记录**：
+  - `backend\.venv\Scripts\ruff.exe check backend`（0 错误，全绿）
+  - `backend\.venv\Scripts\pytest.exe backend/tests/test_social_perception_api.py`（7 passed in 2.03s）
+  - Phase D 全量测试套件（`test_ocr_accelerator.py` + `test_social_collector_scorer.py` + `test_social_perception_api.py`）**32/32 全部通过**。
 
 ---
 

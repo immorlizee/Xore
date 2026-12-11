@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.engines.ocr_accelerator import OCRAccelerator, evaluate_own_7d_metrics
 from app.schemas.social_ops import (
     AccountApprovalModesUpdateRequest,
     AccountBindingUpdateRequest,
@@ -15,15 +16,32 @@ from app.schemas.social_ops import (
     ApprovalMode,
     AuditLogCreateRequest,
     AuditLogEntry,
+    CandidateSignal,
     CharacterCardV2ImportRequest,
     CircuitBreakerResetRequest,
     CircuitBreakerStatus,
     CircuitBreakerTripRequest,
+    CircuitTripReason,
     ComplianceValidateRequest,
     ComplianceValidateResponse,
     ExtensionsStatusResponse,
+    LeadClue,
+    MorningGateBatch,
+    MorningGateDecisionRequest,
+    NotifiersConfigResponse,
+    NotifiersConfigUpdateRequest,
+    NotifierSendResult,
+    NotifierTestRequest,
+    OCRRuntimeStatus,
+    OwnMetrics7dSnapshot,
+    OwnMetricsEvaluateRequest,
+    PerceptionCollectRequest,
+    PerceptionCollectResponse,
+    RssSourceItem,
+    RssSourcesUpdateRequest,
     SchedulerSlotsUpdateRequest,
     SchedulerStatus,
+    ScreenPostDigest,
     SlotCheckRequest,
     SlotCheckResponse,
     SocialAccount,
@@ -37,6 +55,7 @@ from app.social_ops.audit_breaker import (
     AttributionAuditLedger,
     UnattributedActionError,
 )
+from app.social_ops.collector import MultiSourceCollector
 from app.social_ops.constitution import (
     ConstitutionStore,
     build_system_prompt_prefix,
@@ -44,6 +63,8 @@ from app.social_ops.constitution import (
     validate_content_compliance,
 )
 from app.social_ops.memory_hub import LocalEmbeddedMemoryHub
+from app.social_ops.morning_gate import MorningSelectionGate
+from app.social_ops.notifiers import SocialNotifierHub
 from app.social_ops.scheduler import SocialAccountRegistry, TimeSlotMutexScheduler
 from app.social_ops.tooling_bridge import ExternalToolingBridge
 from app.social_ops.workspace_sandbox import AccountWorkspaceSandbox, SandboxSecurityError
@@ -75,6 +96,26 @@ class SocialOpsServices:
             self.memory_hub = LocalEmbeddedMemoryHub(
                 storage_path=data_root / "social_memory_hub.json"
             )
+            self.ocr = OCRAccelerator()
+            self.notifiers = SocialNotifierHub(
+                storage_path=data_root / "social_notifiers.json"
+            )
+            self.collector = MultiSourceCollector(
+                sandbox=self.sandbox,
+                ledger=self.ledger,
+                breaker=self.breaker,
+                scheduler=self.scheduler,
+                constitutions=self.constitutions,
+                registry=self.registry,
+                ocr=self.ocr,
+                rss_storage_path=data_root / "rss_sources.json",
+            )
+            self.morning_gate = MorningSelectionGate(
+                sandbox=self.sandbox,
+                ledger=self.ledger,
+                notifiers=self.notifiers,
+                storage_path=data_root / "morning_gate_batches.json",
+            )
         else:
             self.sandbox = AccountWorkspaceSandbox()
             self.constitutions = ConstitutionStore(self.sandbox)
@@ -89,6 +130,22 @@ class SocialOpsServices:
                 breaker=self.breaker,
             )
             self.memory_hub = LocalEmbeddedMemoryHub()
+            self.ocr = OCRAccelerator()
+            self.notifiers = SocialNotifierHub()
+            self.collector = MultiSourceCollector(
+                sandbox=self.sandbox,
+                ledger=self.ledger,
+                breaker=self.breaker,
+                scheduler=self.scheduler,
+                constitutions=self.constitutions,
+                registry=self.registry,
+                ocr=self.ocr,
+            )
+            self.morning_gate = MorningSelectionGate(
+                sandbox=self.sandbox,
+                ledger=self.ledger,
+                notifiers=self.notifiers,
+            )
         self.tooling_bridge = ExternalToolingBridge(self.sandbox, self.memory_hub)
 
 
@@ -381,6 +438,15 @@ def list_circuit_breakers() -> list[CircuitBreakerStatus]:
     return services.breaker.list_statuses(acc_ids)
 
 
+@social_ops_router.get(
+    "/circuit-breakers/{account_id}",
+    response_model=CircuitBreakerStatus,
+)
+def get_circuit_breaker(account_id: str) -> CircuitBreakerStatus:
+    _get_account_or_404(account_id)
+    return services.breaker.get_status(account_id)
+
+
 @social_ops_router.post(
     "/circuit-breakers/{account_id}/trip",
     response_model=CircuitBreakerStatus,
@@ -425,3 +491,142 @@ def manual_reset_circuit_breaker(
 @social_ops_router.get("/extensions/status", response_model=ExtensionsStatusResponse)
 def get_social_extensions_status() -> ExtensionsStatusResponse:
     return services.tooling_bridge.get_status()
+
+
+# --- Phase D (M2) Read-Only Perception, RapidOCR, RSS & Morning Gate Routes ---
+
+
+@social_ops_router.get("/ocr/status", response_model=OCRRuntimeStatus)
+def get_ocr_runtime_status() -> OCRRuntimeStatus:
+    return services.ocr.get_runtime_status()
+
+
+@social_ops_router.post("/ocr/benchmark/{device_serial}", response_model=ScreenPostDigest)
+def benchmark_device_ocr(device_serial: str) -> ScreenPostDigest:
+    return services.ocr.summarize_post_screen(device_serial)
+
+
+@social_ops_router.get("/rss-sources", response_model=list[RssSourceItem])
+def list_rss_sources() -> list[RssSourceItem]:
+    return services.collector.list_rss_sources()
+
+
+@social_ops_router.put("/rss-sources", response_model=list[RssSourceItem])
+def update_rss_sources(payload: RssSourcesUpdateRequest) -> list[RssSourceItem]:
+    return services.collector.update_rss_sources(payload.sources)
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/perception/collect-and-score",
+    response_model=PerceptionCollectResponse,
+)
+def collect_and_score_signals(
+    account_id: str,
+    payload: PerceptionCollectRequest,
+) -> PerceptionCollectResponse:
+    acc = _get_account_or_404(account_id)
+    return services.collector.collect_and_score(
+        account_id,
+        acc.platform,
+        payload,
+        device_serial=acc.binding.device_serial,
+    )
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/signals",
+    response_model=list[CandidateSignal],
+)
+def list_account_signals(account_id: str) -> list[CandidateSignal]:
+    _get_account_or_404(account_id)
+    return services.collector._load_persisted_signals(account_id)
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/leads",
+    response_model=list[LeadClue],
+)
+def list_account_leads(account_id: str) -> list[LeadClue]:
+    _get_account_or_404(account_id)
+    return services.collector._load_persisted_leads(account_id)
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/metrics-7d/evaluate",
+    response_model=OwnMetrics7dSnapshot,
+)
+def evaluate_account_7d_metrics(
+    account_id: str,
+    payload: OwnMetricsEvaluateRequest,
+) -> OwnMetrics7dSnapshot:
+    acc = _get_account_or_404(account_id)
+    snapshot = evaluate_own_7d_metrics(account_id, payload)
+    if snapshot.tripped_circuit_breaker:
+        services.breaker.trip(
+            account_id,
+            acc.platform,
+            CircuitBreakerTripRequest(
+                reason=CircuitTripReason.METRICS_DROP_40PCT,
+                detail=f"近7日指标最大跌幅达 {snapshot.max_drop_pct}% (> 40%)，自动熔断暂停发布",
+                device_serial=acc.binding.device_serial or "unbound",
+                metrics_drop_pct=snapshot.max_drop_pct,
+            ),
+        )
+    return snapshot
+
+
+@social_ops_router.get("/morning-gate/batches", response_model=list[MorningGateBatch])
+def list_morning_gate_batches(
+    account_id: Annotated[str | None, Query(description="按账号筛选")] = None,
+) -> list[MorningGateBatch]:
+    return services.morning_gate.list_batches(account_id=account_id)
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/morning-gate/push",
+    response_model=MorningGateBatch,
+)
+def push_morning_gate_batch(
+    account_id: str,
+    max_items: Annotated[int, Query(ge=1, le=5)] = 3,
+) -> MorningGateBatch:
+    acc = _get_account_or_404(account_id)
+    return services.morning_gate.generate_and_push_batch(
+        account_id,
+        acc.platform,
+        acc.display_name,
+        max_items=max_items,
+    )
+
+
+@social_ops_router.post(
+    "/morning-gate/{batch_id}/decide",
+    response_model=MorningGateBatch,
+)
+def decide_morning_gate_batch(
+    batch_id: str,
+    payload: MorningGateDecisionRequest,
+) -> MorningGateBatch:
+    try:
+        return services.morning_gate.apply_decision(batch_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@social_ops_router.get("/notifiers/config", response_model=NotifiersConfigResponse)
+def get_notifiers_config() -> NotifiersConfigResponse:
+    return services.notifiers.get_public_config()
+
+
+@social_ops_router.put("/notifiers/config", response_model=NotifiersConfigResponse)
+def update_notifiers_config(
+    payload: NotifiersConfigUpdateRequest,
+) -> NotifiersConfigResponse:
+    return services.notifiers.update_config(payload)
+
+
+@social_ops_router.post("/notifiers/test", response_model=list[NotifierSendResult])
+def test_notifiers_send(payload: NotifierTestRequest) -> list[NotifierSendResult]:
+    return services.notifiers.send_message(payload.message, platform=payload.platform)
