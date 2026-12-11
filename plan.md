@@ -11,13 +11,13 @@
 ## 0. 当前断点进度总览
 
 - **所属阶段**：Phase D（M2 只读感知闭环：RapidOCR-ONNX 读屏加速、三平台只读巡检 + RSS/热榜多源采集、4 维选题评分否决器 `< 7.0` 丢弃、潜客线索入库与晨间选题放行闸门）
-- **当前待执行检查点**：`D2`
-- **已完成进度**：`1 / 6`
+- **当前待执行检查点**：`D3`
+- **已完成进度**：`2 / 6`
 
 | 检查点 | 模块范围 | 状态 | 独立验收门禁 |
 | --- | --- | --- | --- |
 | **D1** | 前后端数据契约对齐（扩展 `schemas/social_ops.py` & `types/api.ts`） | `[x]` 已完成（`ruff` + `tsc -b` 全绿） | `ruff check` + `tsc -b` |
-| **D2** | `ocr_accelerator.py`（RapidOCR 读屏总结、评论去重、风控检测、7日指标）+ 真机基准测速 | `[ ]` 待执行 | `pytest test_ocr_accelerator.py` + 真机实测 |
+| **D2** | `ocr_accelerator.py`（RapidOCR 读屏总结、评论去重、风控检测、7日指标）+ 真机基准测速 | `[x]` 已完成（14/14 单元测试通过，真机测速 ~717ms，CPU 优雅降级就绪） | `pytest test_ocr_accelerator.py` + 真机实测 |
 | **D3** | `collector.py` 多源只读采集器 + `scorer.py` 4 维评分否决器（`< 7.0` 丢弃）与潜客线索入库 | `[ ]` 待执行 | `pytest test_social_collector_scorer.py` |
 | **D4** | 飞书/钉钉/Telegram 通知适配器 + 晨间选题放行闸门（`1/2/跳过`）+ `/api/v1/social/*` 路由扩展 | `[ ]` 待执行 | `pytest test_social_perception_api.py` |
 | **D5** | 前端 Phase D API 客户端封装 + `PerceptionAndChannelConfigPanel.tsx`（OCR 测速 & IM/RSS 配置） | `[ ]` 待执行 | `tsc -b` |
@@ -42,19 +42,20 @@
 
 ---
 
-### [ ] Checkpoint D2 — RapidOCR-ONNX 读屏加速层与真机基准验证
+### [x] Checkpoint D2 — RapidOCR-ONNX 读屏加速层与真机基准验证
 - **目标**：在 `backend/app/engines/ocr_accelerator.py` 交付承接 4A 三级识别漏斗的 RapidOCR 加速层，并在在线真机 `Redmi_K30_Pro` 完成耗时与准确率基准验证。
 - **产出/修改文件**：
-  1. 新建 `backend/app/engines/ocr_accelerator.py`：
-     - 复用进程级单例 `OCRService.instance()`，支持输入图像字节或指定 `device_serial`（优先取实时视频流帧，回退 `TransportManager` / `ADBManager.capture_screenshot_png`）；
+  1. `backend/app/engines/ocr_accelerator.py`：
+     - 复用进程级单例 `OCRService.instance()`，支持输入图像字节或指定 `device_serial` / `serial_or_bytes`（优先取实时视频流帧，回退 `TransportManager` / `ADBManager.capture_screenshot_png`）；
      - `locate_text_targets(lines, keyword)` & `format_ocr_context_for_llm(lines)`：支撑 4A 文字直击与低 Token 坐标上下文注入；
-     - `summarize_post_screen(serial_or_bytes, xml_text=None, platform=...)`：融合无障碍树与 RapidOCR，结构化提取标题、正文摘要、`#话题标签`、赞/藏/评互动数字，并内置**验证码/滑块/封禁限流弹窗检测器**；
-     - `merge_and_deduplicate_comments(raw_batches)`：多屏滚动评论指纹归一化去重，自动标注求购线索（`求链接` / `怎么买` / `+1` / `多少钱`）与真实痛点；
-     - `evaluate_own_7d_metrics(...)`：解析自身作品近 7 日指标并计算相较基线的涨跌幅。
-  2. 新建单元测试 `backend/tests/test_ocr_accelerator.py`，并在在线真机运行基准测速记录耗时。
-- **验收命令**：
-  - `backend\.venv\Scripts\ruff.exe check backend`
-  - `backend\.venv\Scripts\pytest.exe backend/tests/test_ocr_accelerator.py`
+     - `summarize_post_screen(serial_or_bytes, xml_text=None, platform=...)`：融合无障碍树与 RapidOCR，结构化提取标题、正文摘要、`#话题标签`、赞/藏/评互动数字，内置**验证码/滑块/封禁限流弹窗检测器**；
+     - `merge_and_deduplicate_comments(raw_batches)`：多屏滚动评论指纹归一化去重，自动标注求购线索（`求链接` / `怎么买` / `+1` / `多少钱`）与真实痛点（`发热` / `续航崩` / `避坑` 等）；
+     - `evaluate_own_7d_metrics(...)`：解析自身作品近 7 日指标并计算相较基线的涨跌幅（跌幅 `> 40%` 自动联动熔断）。
+  2. 新增单元测试 `backend/tests/test_ocr_accelerator.py`（14/14 全绿）。
+  3. 真机 `192.168.31.178:5555` 实机调用基准测速：单帧截图 + RapidOCR-ONNX CPU 端到端解析耗时约 `717.4 ms`，CUDA 缺失时无感自动软降级 `CPUExecutionProvider`。
+- **验收通过记录**：
+  - `backend\.venv\Scripts\ruff.exe check backend`（0 错误，全绿）
+  - `backend\.venv\Scripts\pytest.exe backend/tests/test_ocr_accelerator.py`（14 passed in 1.33s）
 
 ---
 

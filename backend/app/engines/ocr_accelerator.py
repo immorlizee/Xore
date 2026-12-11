@@ -41,7 +41,9 @@ _CLOCK_OR_STATUS_RE = re.compile(
     r"^(?:\d{1,2}:\d{2}|\d{1,3}%|[45]G|HD|WIFI|VoLTE|\d+(?:\.\d+)?\s*[KM]B/s)$",
     re.IGNORECASE,
 )
-_COMMENT_HEADER_RE = re.compile(r"(?:共\s*\d+\s*条评论|全部评论|\d+\s*条评论|全部留言|留言\s*·?\s*\d+)")
+_COMMENT_HEADER_RE = re.compile(
+    r"(?:共\s*\d+\s*条评论|全部评论|\d+\s*条评论|全部留言|留言\s*·?\s*\d+)"
+)
 _COMMENT_TAIL_NOISE_RE = re.compile(
     r"(?:\s*(?:刚刚|\d+\s*(?:分钟|小时|天)前|昨天\s*\d{0,2}:?\d{0,2}|\d{2}-\d{2})"
     r"(?:\s*[\u4e00-\u9fa5]{2,8})?(?:\s*回复)?)$"
@@ -347,6 +349,7 @@ class OCRAccelerator:
 
     def summarize_post_screen(
         self,
+        serial_or_bytes: str | bytes | None = None,
         *,
         image_bytes: bytes | None = None,
         xml_text: str | None = None,
@@ -357,6 +360,18 @@ class OCRAccelerator:
         screen_height: int = 2400,
     ) -> ScreenPostDigest:
         """Fuse Accessibility Tree + RapidOCR lines into a structured `ScreenPostDigest`."""
+        if serial_or_bytes is not None:
+            if isinstance(serial_or_bytes, bytes):
+                image_bytes = serial_or_bytes
+            elif isinstance(serial_or_bytes, str):
+                device_serial = serial_or_bytes
+
+        if image_bytes is None and device_serial != "offline":
+            image_bytes = self.capture_device_frame(device_serial)
+
+        if xml_text is None and device_serial != "offline":
+            xml_text = self._adb.dump_ui_hierarchy_xml(device_serial)
+
         svc = OCRService.instance()
         ocr_lines: list[OCRTextLine] = []
         elapsed_ms = 0.0
@@ -431,6 +446,9 @@ class OCRAccelerator:
             if _COMMENT_HEADER_RE.search(txt):
                 in_comments = True
                 comments_count = max(comments_count, parse_chinese_count(txt))
+                continue
+            # Ignore post/footer metric counters (already extracted above)
+            if any(k in txt for k in ("获赞", "点赞", "收藏", "想要", "转发", "分享")):
                 continue
             # Ignore bottom action bar pure digits (e.g. y > 90% screen height & short numeric)
             if y > int(screen_height * 0.90) and len(txt) <= 8:

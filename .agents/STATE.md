@@ -2,7 +2,7 @@
 
 > **项目名称**：**Xore**（AI Phone Controller & Supervisory Social Ops System）
 > **最后更新时间**：2026-12-11
-> **当前阶段**：**Phase D（M2 只读感知闭环）进行中（已完成 `D1` `1 / 6`，正在执行 `D2` RapidOCR 加速层与真机基准测速）**（详见 [`plan.md`](file:///d:/workspace/Antigravity/plan.md)）
+> **当前阶段**：**Phase D（M2 只读感知闭环）进行中（已完成 `D1`, `D2` `2 / 6`，下一步执行 `D3` 多源只读采集器与 4 维评分否决器）**（详见 [`plan.md`](file:///d:/workspace/Antigravity/plan.md)）
 > **断点续传说明**：开启 Phase D 时可继续沿用 `plan.md` 原子检查点落盘模式，每完成一个小任务立即同步更新 `plan.md` 与本文件。
 
 ---
@@ -11,9 +11,9 @@
 - **项目名称**：`Xore`
 - **GitHub MCP**：已连接，本地已绑定 `origin` → `https://github.com/immorlizee/Xore.git` 并合入远端 `LICENSE`（首次需在用户交互终端执行一次 `git push -u origin main` 完成 Windows Git 凭据管理器浏览器授权，随后每小时定时同步脚本自动生效）。
 - **Gitee MCP**：已连接并已创建私有仓库 `https://gitee.com/immorlizee/Xore.git`（已绑定为 `gitee` 远程；仅重大里程碑手动运行 `scripts/backup-gitee.ps1`）。
-- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，局域网无线端点 `192.168.31.178:5555`；2026-12-11 晨间检测无线端点处于休眠 `offline` 状态，Phase C 支持 `c4afe37a` 离线预绑与排班校验，Phase D 实机 OCR 测速前唤醒屏幕或连接 USB 即可恢复 `device` 在线）。
+- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，局域网无线端点 `192.168.31.178:5555` 实测在线 `device`；真机截屏 + RapidOCR-ONNX 读屏解析端到端耗时约 `717.4ms`，无感降级 `CPUExecutionProvider`）。
 - **本机 Tailscale 环境**：检测到 Windows 客户端 `C:\Program Files\Tailscale\tailscale.exe`（`v1.94.2`），未登录/启动中（`NoState`）状态下实测自动软降级（`degraded=True`），零阻塞 USB 与局域网无线 ADB。
-- **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，Phase C 新增及全部非物理阻塞单元测试套件 **25/25** 通过（物理实机套件待唤醒 `c4afe37a` 后随测全绿）。
+- **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误，`test_ocr_accelerator.py` **14/14** 全绿，Phase C/D 单元测试持续稳固。
 - **前端与桌面端环境**：`desktop/electron/{main,preload,tray-manager}.cjs` 通过 `node --check` 0 错误；`desktop/frontend` 执行 `tsc -b && vite build` 0 错误通过，已更新 `desktop/frontend/dist` 供 Electron 与 FastAPI Browser-only 模式双栖复用。
 
 ---
@@ -45,9 +45,13 @@
 ---
 
 ## 3. 下一步待办（新版本演进路线）
-1. **[Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门]**（当前首要待办）：
-   - 在 `backend/app/engines/ocr_accelerator.py` 集成 RapidOCR-ONNX（4A 三级识别漏斗），支持毫秒级识字、博文总结、评论滚动去重提取与自身作品 7 日指标读取，唤醒真机 `c4afe37a` 完成基准验证；
-   - 实现三平台端侧只读采集 + RSS/热榜汇聚、4 维 `ScorerAgent`（`< 7.0` 分否决）与晨间选题放行闸门（工作台 + 飞书/钉钉/Telegram 快捷回复 `1/2/跳过`）。
+1. **[Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门]**（当前推进中）：
+   - [x] `D1`: 前后端数据契约对齐（Pydantic v2 + TypeScript）；
+   - [x] `D2`: RapidOCR-ONNX 加速层、风控检测、滚动评论去重及真机实测（耗时 ~717ms）；
+   - [ ] `D3`: `collector.py` 多源只读采集器 + `scorer.py` 4 维评分否决器（`< 7.0` 丢弃）与潜客线索入库；
+   - [ ] `D4`: 飞书/钉钉/Telegram 通知适配器 + 晨间选题放行闸门 + REST 路由；
+   - [ ] `D5`: 前端 Phase D API 封装与 `PerceptionAndChannelConfigPanel.tsx`；
+   - [ ] `D6`: `SocialWorkbenchPanel.tsx` 晨间放行箱激活与全链路验收。
 2. **[Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回]**：
    - 落地 LLM Wiki 本地双链 Markdown 知识库（`facts/` 只读商品事实清单 + `insights/` 演进页 + `SQLite FTS5`）与开源 `Mem0` 本地嵌入式记忆中枢；
    - 实现三平台多版本创作 Agent、外部辅助工具桥接底座（MCP Client 扩展槽 + HTML 小红书卡片渲染器 + 剪映/手机工具 App 串联预留）及独立 `QAGatekeeperAgent` 预检打回机制。
