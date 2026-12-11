@@ -575,3 +575,247 @@ class NotifierSendResult(BaseModel):
 class NotifierTestRequest(BaseModel):
     platform: NotifierPlatform | None = None
     message: str = "【Xore 晨间选题闸门连通性测试】回复 1 / 2 放行或 跳过 即可锁定今日选题。"
+
+
+# ==============================================================================
+# Phase E: 生产与质检车间（LLM Wiki、Mem0、创作 Agent、卡片渲染与独立质检）
+# ==============================================================================
+
+
+class WikiDocumentType(StrEnum):
+    FACT = "fact"  # wiki/facts/ 目录：人工维护，产品/闲鱼事实清单，Agent只读
+    INSIGHT = "insight"  # wiki/insights/ 目录：Agent持续沉淀更新，爆款拆解/用户FAQ
+
+
+class WikiDocSummary(BaseModel):
+    doc_id: str
+    doc_type: WikiDocumentType
+    relative_path: str
+    title: str
+    tags: list[str] = Field(default_factory=list)
+    linked_docs: list[str] = Field(default_factory=list)
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    byte_size: int = 0
+    read_only: bool = False
+
+
+class WikiDocDetail(WikiDocSummary):
+    content: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class WikiDocSaveRequest(BaseModel):
+    doc_type: WikiDocumentType
+    filename: str = Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9_\-\.\u4e00-\u9fa5]+$")
+    title: str = Field(min_length=1, max_length=120)
+    tags: list[str] = Field(default_factory=list)
+    content: str = Field(min_length=1)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class WikiSearchHit(BaseModel):
+    doc_id: str
+    doc_type: WikiDocumentType
+    title: str
+    relative_path: str
+    snippet: str
+    rank: float
+
+
+class MemoryItem(BaseModel):
+    memory_id: str
+    account_id: str
+    subject_id: str  # 关联买家ID/运营者偏好键
+    category: str = "preference"  # preference / buyer_context / product_query
+    content: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class MemoryAddRequest(BaseModel):
+    account_id: str
+    subject_id: str
+    category: str = "preference"
+    content: str = Field(min_length=1, max_length=2000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class CardRenderTheme(StrEnum):
+    CLEAN_MINIMAL = "clean_minimal"  # 极简清新
+    BOLD_CONTRAST = "bold_contrast"  # 高反差醒目
+    WARM_LIFESTYLE = "warm_lifestyle"  # 温暖生活风
+    TECH_DARK = "tech_dark"  # 科技暗夜
+
+
+class CardRenderRequest(BaseModel):
+    account_id: str
+    title: str = Field(min_length=1, max_length=80)
+    subtitle: str | None = Field(default=None, max_length=120)
+    bullet_points: list[str] = Field(default_factory=list)
+    footer_text: str | None = Field(default=None, max_length=80)
+    theme: CardRenderTheme = CardRenderTheme.CLEAN_MINIMAL
+    aspect_ratio: str = "3:4"  # 小红书/抖音图文标准 3:4
+
+
+class CardRenderResult(BaseModel):
+    card_id: str
+    relative_path: str
+    full_path: str
+    aspect_ratio: str = "3:4"
+    theme: CardRenderTheme
+    html_content: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class CreationDraftStatus(StrEnum):
+    GENERATED = "generated"  # 刚生成
+    QA_PASSED = "qa_passed"  # 独立质检通过
+    QA_REJECTED = "qa_rejected"  # 质检打回
+    OPERATOR_EDITED = "operator_edited"  # 运营者二次修改
+    READY_FOR_PUBLISH = "ready_for_publish"  # 已就绪待发布
+
+
+class CreationDraftVariant(BaseModel):
+    variant_id: str
+    angle_title: str
+    cover_title: str
+    body_text: str
+    tags: list[str] = Field(default_factory=list)
+    rendered_cards: list[CardRenderResult] = Field(default_factory=list)
+    facts_referenced: list[str] = Field(default_factory=list)
+    status: CreationDraftStatus = CreationDraftStatus.GENERATED
+    qa_score: float = 0.0
+    qa_feedback: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class CreateDraftsRequest(BaseModel):
+    account_id: str
+    signal_id: str | None = None
+    topic_title: str = Field(min_length=2, max_length=120)
+    selected_angle: str | None = None
+    target_platform: SocialPlatform = SocialPlatform.XIAOHONGSHU
+    generate_cards: bool = True
+    variant_count: int = Field(default=3, ge=1, le=5)
+
+
+class QADimensionScore(BaseModel):
+    dimension: str
+    score: float  # 0~10分
+    passed: bool
+    reason: str
+
+
+class QACheckResult(BaseModel):
+    passed: bool
+    total_score: float
+    dimension_scores: list[QADimensionScore] = Field(default_factory=list)
+    forbidden_words_found: list[str] = Field(default_factory=list)
+    ai_cliches_found: list[str] = Field(default_factory=list)
+    rewrite_suggestions: list[str] = Field(default_factory=list)
+    suggested_rewrite_text: str | None = None
+    checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class QACheckRequest(BaseModel):
+    account_id: str
+    title: str
+    body_text: str
+    tags: list[str] = Field(default_factory=list)
+    platform: SocialPlatform = SocialPlatform.XIAOHONGSHU
+    strict_mode: bool = True
+
+
+# ==============================================================================
+# Phase F: 受控执行与进化飞轮（分级发布、评论分流路由与周度复盘）
+# ==============================================================================
+
+
+class PublishChannelMode(StrEnum):
+    OFFICIAL_API = "official_api"  # 官方开放平台授权API
+    MOBILE_DRAFT_AUTO = "mobile_draft_auto"  # 真机受控自动化预填草稿
+    MANUAL_DESKTOP = "manual_desktop"  # 纯人工确认发布
+
+
+class PublishTaskRequest(BaseModel):
+    account_id: str
+    draft_id: str
+    title: str
+    body_text: str
+    tags: list[str] = Field(default_factory=list)
+    media_paths: list[str] = Field(default_factory=list)
+    channel_mode: PublishChannelMode = PublishChannelMode.MOBILE_DRAFT_AUTO
+    device_serial: str | None = None
+
+
+class PublishExecutionResult(BaseModel):
+    task_id: str
+    account_id: str
+    platform: SocialPlatform
+    channel_mode: PublishChannelMode
+    success: bool
+    retry_count: int = 0
+    external_post_id: str | None = None
+    detail: str
+    circuit_breaker_tripped: bool = False
+    executed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class CommentIntentCategory(StrEnum):
+    STANDARD_INTERACTION = "standard_interaction"  # 求链接/+1/高频常态求购 -> 多组轮换安全回复
+    COMPLAINT_OR_AFTER_SALES = "complaint_or_after_sales"  # 质疑/投诉/负面情绪/售后承诺 -> 永久锁死人工
+    EXTERNAL_LEAD_MINING = "external_lead_mining"  # 外部他人评论区 -> 严禁蹭评，只读挖线索
+
+
+class CommentRoutingDecision(BaseModel):
+    comment_id: str
+    account_id: str
+    source_author: str
+    raw_text: str
+    category: CommentIntentCategory
+    is_locked_to_human: bool
+    recommended_reply: str | None = None
+    alert_triggered: bool = False
+    routing_reason: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class CommentRouteRequest(BaseModel):
+    account_id: str
+    comment_id: str
+    source_author: str
+    raw_text: str
+    is_own_post: bool = True  # 是否自身作品下的评论
+
+
+class WeeklyReviewMetrics(BaseModel):
+    posts_published_count: int
+    drafts_created_count: int
+    qa_passed_count: int
+    qa_rejected_count: int
+    leads_collected_count: int
+    complaints_locked_count: int
+    circuit_breaker_trips_count: int
+    avg_7d_retention_score: float = 8.5
+
+
+class WeeklyReviewReport(BaseModel):
+    report_id: str
+    account_id: str
+    period_start: str
+    period_end: str
+    metrics: WeeklyReviewMetrics
+    insights_summary: list[str] = Field(default_factory=list)
+    suggested_constitution_edits: list[str] = Field(default_factory=list)
+    suggested_scorer_weight_edits: dict[str, float] = Field(default_factory=dict)
+    applied_to_constitution: bool = False
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class WeeklyReviewApplyRequest(BaseModel):
+    report_id: str
+    apply_forbidden_words: list[str] = Field(default_factory=list)
+    apply_ai_hallmarks: list[str] = Field(default_factory=list)
+    operator_name: str = "operator"
+
+

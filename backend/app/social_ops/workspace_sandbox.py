@@ -42,6 +42,21 @@ class AccountWorkspaceSandbox:
     def dynamic_exec_allowed(self) -> bool:
         return False
 
+    def get_dir(self, account_id: str, subdir: str) -> Path:
+        """Returns the safe resolved subdirectory path inside the account's workspace."""
+        root = self.ensure_workspace(account_id)
+        target = (root / subdir).resolve()
+        if not target.is_relative_to(root):
+            raise SandboxSecurityError(f"目录路径越界: {subdir}")
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
+    def ensure_safe_path(self, target_path: Path) -> None:
+        """Validates that a path is relative to the workspaces base_dir."""
+        resolved = target_path.resolve()
+        if not resolved.is_relative_to(self._base_dir):
+            raise SandboxSecurityError(f"安全沙箱越界拦截: {target_path}")
+
     @staticmethod
     def validate_account_id(account_id: str) -> str:
         cleaned = account_id.strip()

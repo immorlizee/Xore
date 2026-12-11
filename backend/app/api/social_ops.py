@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query
@@ -17,15 +17,23 @@ from app.schemas.social_ops import (
     AuditLogCreateRequest,
     AuditLogEntry,
     CandidateSignal,
+    CardRenderRequest,
+    CardRenderResult,
     CharacterCardV2ImportRequest,
     CircuitBreakerResetRequest,
     CircuitBreakerStatus,
     CircuitBreakerTripRequest,
     CircuitTripReason,
+    CommentRouteRequest,
+    CommentRoutingDecision,
     ComplianceValidateRequest,
     ComplianceValidateResponse,
+    CreateDraftsRequest,
+    CreationDraftStatus,
+    CreationDraftVariant,
     ExtensionsStatusResponse,
     LeadClue,
+    MemoryAddRequest,
     MorningGateBatch,
     MorningGateDecisionRequest,
     NotifiersConfigResponse,
@@ -37,6 +45,10 @@ from app.schemas.social_ops import (
     OwnMetricsEvaluateRequest,
     PerceptionCollectRequest,
     PerceptionCollectResponse,
+    PublishExecutionResult,
+    PublishTaskRequest,
+    QACheckRequest,
+    QACheckResult,
     RssSourceItem,
     RssSourcesUpdateRequest,
     SchedulerSlotsUpdateRequest,
@@ -49,12 +61,20 @@ from app.schemas.social_ops import (
     SocialAccountUpdateRequest,
     SocialPlatform,
     TaskCategory,
+    WeeklyReviewApplyRequest,
+    WeeklyReviewReport,
+    WikiDocDetail,
+    WikiDocSaveRequest,
+    WikiDocSummary,
+    WikiDocumentType,
+    WikiSearchHit,
 )
 from app.social_ops.audit_breaker import (
     AccountCircuitBreaker,
     AttributionAuditLedger,
     UnattributedActionError,
 )
+from app.social_ops.card_renderer import SocialCardRenderer
 from app.social_ops.collector import MultiSourceCollector
 from app.social_ops.constitution import (
     ConstitutionStore,
@@ -62,11 +82,15 @@ from app.social_ops.constitution import (
     import_character_card_v2,
     validate_content_compliance,
 )
+from app.social_ops.content_creator import ContentCreationAgent
+from app.social_ops.execution_engine import ControlledExecutionEngine
 from app.social_ops.memory_hub import LocalEmbeddedMemoryHub
 from app.social_ops.morning_gate import MorningSelectionGate
 from app.social_ops.notifiers import SocialNotifierHub
+from app.social_ops.qa_gatekeeper import QAGatekeeperAgent
 from app.social_ops.scheduler import SocialAccountRegistry, TimeSlotMutexScheduler
 from app.social_ops.tooling_bridge import ExternalToolingBridge
+from app.social_ops.wiki_engine import LLMWikiEngine
 from app.social_ops.workspace_sandbox import AccountWorkspaceSandbox, SandboxSecurityError
 
 
@@ -116,6 +140,27 @@ class SocialOpsServices:
                 notifiers=self.notifiers,
                 storage_path=data_root / "morning_gate_batches.json",
             )
+            self.wiki = LLMWikiEngine(self.sandbox)
+            self.cards = SocialCardRenderer(self.sandbox)
+            self.qa = QAGatekeeperAgent(self.constitutions, self.wiki)
+            self.creator = ContentCreationAgent(
+                sandbox=self.sandbox,
+                constitution_store=self.constitutions,
+                wiki_engine=self.wiki,
+                memory_hub=self.memory_hub,
+                card_renderer=self.cards,
+                qa_gatekeeper=self.qa,
+            )
+            self.executor = ControlledExecutionEngine(
+                sandbox=self.sandbox,
+                ledger=self.ledger,
+                breaker=self.breaker,
+                registry=self.registry,
+                constitutions=self.constitutions,
+                wiki_engine=self.wiki,
+                notifiers=self.notifiers,
+                storage_path=data_root / "weekly_reports.json",
+            )
         else:
             self.sandbox = AccountWorkspaceSandbox()
             self.constitutions = ConstitutionStore(self.sandbox)
@@ -144,6 +189,26 @@ class SocialOpsServices:
             self.morning_gate = MorningSelectionGate(
                 sandbox=self.sandbox,
                 ledger=self.ledger,
+                notifiers=self.notifiers,
+            )
+            self.wiki = LLMWikiEngine(self.sandbox)
+            self.cards = SocialCardRenderer(self.sandbox)
+            self.qa = QAGatekeeperAgent(self.constitutions, self.wiki)
+            self.creator = ContentCreationAgent(
+                sandbox=self.sandbox,
+                constitution_store=self.constitutions,
+                wiki_engine=self.wiki,
+                memory_hub=self.memory_hub,
+                card_renderer=self.cards,
+                qa_gatekeeper=self.qa,
+            )
+            self.executor = ControlledExecutionEngine(
+                sandbox=self.sandbox,
+                ledger=self.ledger,
+                breaker=self.breaker,
+                registry=self.registry,
+                constitutions=self.constitutions,
+                wiki_engine=self.wiki,
                 notifiers=self.notifiers,
             )
         self.tooling_bridge = ExternalToolingBridge(self.sandbox, self.memory_hub)
@@ -630,3 +695,224 @@ def update_notifiers_config(
 @social_ops_router.post("/notifiers/test", response_model=list[NotifierSendResult])
 def test_notifiers_send(payload: NotifierTestRequest) -> list[NotifierSendResult]:
     return services.notifiers.send_message(payload.message, platform=payload.platform)
+
+
+# ==============================================================================
+# Phase E: 知识库 (LLM Wiki)、记忆 (Mem0)、创作与质检车间 REST 路由
+# ==============================================================================
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/wiki/docs",
+    response_model=list[WikiDocSummary],
+)
+def list_wiki_documents(
+    account_id: str,
+    doc_type: Annotated[WikiDocumentType | None, Query(description="按事实/洞察类型筛选")] = None,
+) -> list[WikiDocSummary]:
+    _get_account_or_404(account_id)
+    return services.wiki.list_documents(account_id, doc_type=doc_type)
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/wiki/doc",
+    response_model=WikiDocDetail,
+)
+def get_wiki_document(
+    account_id: str,
+    path: Annotated[str, Query(description="文档相对路径，如 facts/product_specs.md")],
+) -> WikiDocDetail:
+    _get_account_or_404(account_id)
+    try:
+        return services.wiki.get_document(account_id, path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/wiki/doc",
+    response_model=WikiDocDetail,
+)
+def save_wiki_document(
+    account_id: str,
+    payload: WikiDocSaveRequest,
+    is_operator_human: Annotated[bool, Query(description="是否运营人工操作")] = True,
+) -> WikiDocDetail:
+    _get_account_or_404(account_id)
+    try:
+        return services.wiki.save_document(account_id, payload, is_operator_human=is_operator_human)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/wiki/search",
+    response_model=list[WikiSearchHit],
+)
+def search_wiki_documents(
+    account_id: str,
+    q: Annotated[str, Query(min_length=1, description="检索词")],
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> list[WikiSearchHit]:
+    _get_account_or_404(account_id)
+    return services.wiki.search(account_id, q, limit=limit)
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/memories",
+    response_model=list[dict[str, Any]],
+)
+def list_account_memories(
+    account_id: str,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[dict[str, Any]]:
+    _get_account_or_404(account_id)
+    return services.memory_hub.list_account_memories(account_id, limit=limit)
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/memories",
+    response_model=dict[str, Any],
+)
+def add_account_memory(
+    account_id: str,
+    payload: MemoryAddRequest,
+) -> dict[str, Any]:
+    _get_account_or_404(account_id)
+    return services.memory_hub.add_memory(
+        account_id=account_id,
+        subject_id=payload.subject_id,
+        content=payload.content,
+        metadata={"category": payload.category, **payload.metadata},
+    )
+
+
+@social_ops_router.delete(
+    "/memories/{memory_id}",
+    response_model=dict[str, bool],
+)
+def delete_memory_item(memory_id: str) -> dict[str, bool]:
+    deleted = services.memory_hub.delete_memory(memory_id)
+    return {"deleted": deleted}
+
+
+@social_ops_router.post(
+    "/cards/render",
+    response_model=CardRenderResult,
+)
+def render_social_card(payload: CardRenderRequest) -> CardRenderResult:
+    _get_account_or_404(payload.account_id)
+    try:
+        return services.cards.render_card(payload)
+    except SandboxSecurityError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@social_ops_router.post(
+    "/qa/check",
+    response_model=QACheckResult,
+)
+def check_content_qa(payload: QACheckRequest) -> QACheckResult:
+    _get_account_or_404(payload.account_id)
+    return services.qa.audit_content(payload)
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/drafts/create",
+    response_model=list[CreationDraftVariant],
+)
+def create_draft_variants(
+    account_id: str,
+    payload: CreateDraftsRequest,
+) -> list[CreationDraftVariant]:
+    acc = _get_account_or_404(account_id)
+    # Ensure payload matches account
+    payload.account_id = account_id
+    payload.target_platform = acc.platform
+    return services.creator.create_draft_variants(payload)
+
+
+@social_ops_router.get(
+    "/accounts/{account_id}/drafts",
+    response_model=list[CreationDraftVariant],
+)
+def list_account_drafts(account_id: str) -> list[CreationDraftVariant]:
+    _get_account_or_404(account_id)
+    return services.creator.list_drafts(account_id)
+
+
+@social_ops_router.put(
+    "/accounts/{account_id}/drafts/{variant_id}/status",
+    response_model=CreationDraftVariant,
+)
+def update_draft_status(
+    account_id: str,
+    variant_id: str,
+    status: Annotated[CreationDraftStatus, Query(description="目标状态")],
+    edited_text: Annotated[str | None, Query(description="运营者修改正文")] = None,
+) -> CreationDraftVariant:
+    _get_account_or_404(account_id)
+    try:
+        return services.creator.update_draft_status(
+            account_id,
+            variant_id,
+            status,
+            operator_edited_text=edited_text,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ==============================================================================
+# Phase F: 受控执行与进化飞轮 REST 路由
+# ==============================================================================
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/publish/execute",
+    response_model=PublishExecutionResult,
+)
+def execute_account_publish(
+    account_id: str,
+    payload: PublishTaskRequest,
+) -> PublishExecutionResult:
+    _get_account_or_404(account_id)
+    payload.account_id = account_id
+    return services.executor.execute_publish(payload)
+
+
+@social_ops_router.post(
+    "/comments/route",
+    response_model=CommentRoutingDecision,
+)
+def route_comment_intent(payload: CommentRouteRequest) -> CommentRoutingDecision:
+    _get_account_or_404(payload.account_id)
+    return services.executor.route_comment_intent(payload)
+
+
+@social_ops_router.post(
+    "/accounts/{account_id}/weekly-review/generate",
+    response_model=WeeklyReviewReport,
+)
+def generate_weekly_review(account_id: str) -> WeeklyReviewReport:
+    _get_account_or_404(account_id)
+    return services.executor.generate_weekly_review(account_id)
+
+
+@social_ops_router.post(
+    "/weekly-review/apply",
+    response_model=dict[str, bool],
+)
+def apply_weekly_review(payload: WeeklyReviewApplyRequest) -> dict[str, bool]:
+    try:
+        ok = services.executor.apply_weekly_review_feedback(payload)
+        return {"success": ok}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+

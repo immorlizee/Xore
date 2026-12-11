@@ -62,8 +62,11 @@ import { SocialWorkbenchPanel } from "./components/SocialWorkbenchPanel";
 import { ScheduleAndAuditPanel } from "./components/ScheduleAndAuditPanel";
 import { ConstitutionEditorPanel } from "./components/ConstitutionEditorPanel";
 import { PerceptionAndChannelConfigPanel } from "./components/PerceptionAndChannelConfigPanel";
+import { ProductionWorkshopPanel } from "./components/ProductionWorkshopPanel";
+import { fetchSocialAccounts } from "./lib/api";
+import type { SocialAccount } from "./types/api";
 
-type NavTab = "mirror" | "agent" | "workflow" | "logs";
+type NavTab = "mirror" | "agent" | "workshop" | "workflow" | "logs";
 
 const SLOTS_PER_PAGE = 8; // 4 columns x 2 rows
 
@@ -73,6 +76,8 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [tailscaleStatus, setTailscaleStatus] = useState<TailscaleStatus | null>(null);
   const [schedulerStatus, setSchedulerStatus] = useState<SchedulerStatus | null>(null);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
+  const [selectedSocialAccountId, setSelectedSocialAccountId] = useState<string | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [selectedSerial, setSelectedSerial] = useState<string | null>(null);
   const [autoJoin, setAutoJoin] = useState<boolean>(true);
@@ -146,14 +151,20 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [h, list, ts, sched] = await Promise.all([
+      const [h, list, ts, sched, accs] = await Promise.all([
         fetchHealth(backendUrl),
         fetchDevices(backendUrl, true),
         fetchTailscaleStatus(backendUrl).catch(() => null),
         fetchSchedulerStatus(backendUrl).catch(() => null),
+        fetchSocialAccounts(backendUrl).catch(() => []),
       ]);
       setHealth(h);
       setDevices(list);
+      setSocialAccounts(accs);
+      setSelectedSocialAccountId((prev) => {
+        if (prev && accs.some((a) => a.account_id === prev)) return prev;
+        return accs[0]?.account_id ?? null;
+      });
       if (ts) setTailscaleStatus(ts);
       if (sched) {
         setSchedulerStatus(sched);
@@ -523,6 +534,7 @@ export default function App() {
         {[
           { id: "mirror" as const, label: "手机投屏", icon: MonitorSmartphone },
           { id: "agent" as const, label: "AI 自主工作台", icon: Bot },
+          { id: "workshop" as const, label: "创作质检与飞轮", icon: Sparkles },
           { id: "workflow" as const, label: "排班与归属审计", icon: Layers },
           { id: "logs" as const, label: "配置与日志", icon: Terminal },
         ].map((tab) => {
@@ -1155,6 +1167,13 @@ export default function App() {
           devices={devices}
           onUseInstruction={handleApplyInstructionFromTab}
           onGovernanceChanged={() => void refreshAll()}
+        />
+      ) : activeTab === "workshop" ? (
+        <ProductionWorkshopPanel
+          baseUrl={backendUrl}
+          accounts={socialAccounts}
+          selectedAccountId={selectedSocialAccountId}
+          onSelectAccount={setSelectedSocialAccountId}
         />
       ) : activeTab === "workflow" ? (
         <ScheduleAndAuditPanel

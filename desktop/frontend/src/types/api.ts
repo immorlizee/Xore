@@ -777,6 +777,237 @@ export interface NotifierTestRequest {
   message?: string;
 }
 
+// =============================================================================
+// Phase E: 生产与质检车间（LLM Wiki、Mem0、创作 Agent、卡片渲染与独立质检）
+// =============================================================================
+
+export type WikiDocumentType = "fact" | "insight";
+
+export interface WikiDocSummary {
+  doc_id: string;
+  doc_type: WikiDocumentType;
+  relative_path: string;
+  title: string;
+  tags: string[];
+  linked_docs: string[];
+  updated_at: string;
+  byte_size: number;
+  read_only: boolean;
+}
+
+export interface WikiDocDetail extends WikiDocSummary {
+  content: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface WikiDocSaveRequest {
+  doc_type: WikiDocumentType;
+  filename: string;
+  title: string;
+  tags?: string[];
+  content: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface WikiSearchHit {
+  doc_id: string;
+  doc_type: WikiDocumentType;
+  title: string;
+  relative_path: string;
+  snippet: string;
+  rank: number;
+}
+
+export interface MemoryItem {
+  memory_id: string;
+  account_id: string;
+  subject_id: string;
+  category: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface MemoryAddRequest {
+  account_id: string;
+  subject_id: string;
+  category?: string;
+  content: string;
+  metadata?: Record<string, unknown>;
+}
+
+export type CardRenderTheme =
+  | "clean_minimal"
+  | "bold_contrast"
+  | "warm_lifestyle"
+  | "tech_dark";
+
+export interface CardRenderRequest {
+  account_id: string;
+  title: string;
+  subtitle?: string | null;
+  bullet_points: string[];
+  footer_text?: string | null;
+  theme?: CardRenderTheme;
+  aspect_ratio?: string;
+}
+
+export interface CardRenderResult {
+  card_id: string;
+  relative_path: string;
+  full_path: string;
+  aspect_ratio: string;
+  theme: CardRenderTheme;
+  html_content: string;
+  created_at: string;
+}
+
+export type CreationDraftStatus =
+  | "generated"
+  | "qa_passed"
+  | "qa_rejected"
+  | "operator_edited"
+  | "ready_for_publish";
+
+export interface CreationDraftVariant {
+  variant_id: string;
+  angle_title: string;
+  cover_title: string;
+  body_text: string;
+  tags: string[];
+  rendered_cards: CardRenderResult[];
+  facts_referenced: string[];
+  status: CreationDraftStatus;
+  qa_score: number;
+  qa_feedback: string | null;
+  created_at: string;
+}
+
+export interface CreateDraftsRequest {
+  account_id: string;
+  signal_id?: string | null;
+  topic_title: string;
+  selected_angle?: string | null;
+  target_platform?: SocialPlatform;
+  generate_cards?: boolean;
+  variant_count?: number;
+}
+
+export interface QADimensionScore {
+  dimension: string;
+  score: number;
+  passed: boolean;
+  reason: string;
+}
+
+export interface QACheckResult {
+  passed: boolean;
+  total_score: number;
+  dimension_scores: QADimensionScore[];
+  forbidden_words_found: string[];
+  ai_cliches_found: string[];
+  rewrite_suggestions: string[];
+  suggested_rewrite_text: string | null;
+  checked_at: string;
+}
+
+export interface QACheckRequest {
+  account_id: string;
+  title: string;
+  body_text: string;
+  tags?: string[];
+  platform?: SocialPlatform;
+  strict_mode?: boolean;
+}
+
+// =============================================================================
+// Phase F: 受控执行与进化飞轮（分级发布、评论路由与周度复盘）
+// =============================================================================
+
+export type PublishChannelMode = "official_api" | "mobile_draft_auto" | "manual_desktop";
+
+export interface PublishTaskRequest {
+  account_id: string;
+  draft_id: string;
+  title: string;
+  body_text: string;
+  tags?: string[];
+  media_paths?: string[];
+  channel_mode?: PublishChannelMode;
+  device_serial?: string | null;
+}
+
+export interface PublishExecutionResult {
+  task_id: string;
+  account_id: string;
+  platform: SocialPlatform;
+  channel_mode: PublishChannelMode;
+  success: boolean;
+  retry_count: number;
+  external_post_id?: string | null;
+  detail: string;
+  circuit_breaker_tripped: boolean;
+  executed_at: string;
+}
+
+export type CommentIntentCategory =
+  | "standard_interaction"
+  | "complaint_or_after_sales"
+  | "external_lead_mining";
+
+export interface CommentRoutingDecision {
+  comment_id: string;
+  account_id: string;
+  source_author: string;
+  raw_text: string;
+  category: CommentIntentCategory;
+  is_locked_to_human: boolean;
+  recommended_reply?: string | null;
+  alert_triggered: boolean;
+  routing_reason: string;
+  created_at: string;
+}
+
+export interface CommentRouteRequest {
+  account_id: string;
+  comment_id: string;
+  source_author: string;
+  raw_text: string;
+  is_own_post?: boolean;
+}
+
+export interface WeeklyReviewMetrics {
+  posts_published_count: number;
+  drafts_created_count: number;
+  qa_passed_count: number;
+  qa_rejected_count: number;
+  leads_collected_count: number;
+  complaints_locked_count: number;
+  circuit_breaker_trips_count: number;
+  avg_7d_retention_score: number;
+}
+
+export interface WeeklyReviewReport {
+  report_id: string;
+  account_id: string;
+  period_start: string;
+  period_end: string;
+  metrics: WeeklyReviewMetrics;
+  insights_summary: string[];
+  suggested_constitution_edits: string[];
+  suggested_scorer_weight_edits: Record<string, number>;
+  applied_to_constitution: boolean;
+  created_at: string;
+}
+
+export interface WeeklyReviewApplyRequest {
+  report_id: string;
+  apply_forbidden_words?: string[];
+  apply_ai_hallmarks?: string[];
+  operator_name?: string;
+}
+
+
 export interface TrayDaemonState {
   supported: boolean;
   closeToTray: boolean;

@@ -843,3 +843,190 @@ export async function testNotifiersSend(
   if (!res.ok) throw new Error(await parseApiError(res, "发送测试通知失败"));
   return (await res.json()) as NotifierSendResult[];
 }
+
+// --- Phase E: LLM Wiki, Mem0, Cards & QA Creator API ---
+
+export async function fetchWikiDocs(
+  baseUrl: string,
+  accountId: string,
+  docType?: string,
+): Promise<import("../types/api").WikiDocSummary[]> {
+  const url = new URL(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/wiki/docs`);
+  if (docType) url.searchParams.set("doc_type", docType);
+  const res = await fetch(url.toString());
+  if (!res.ok) throw new Error(await parseApiError(res, "获取知识库文档列表失败"));
+  return (await res.json()) as import("../types/api").WikiDocSummary[];
+}
+
+export async function fetchWikiDocDetail(
+  baseUrl: string,
+  accountId: string,
+  relativePath: string,
+): Promise<import("../types/api").WikiDocDetail> {
+  const url = new URL(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/wiki/doc`);
+  url.searchParams.set("path", relativePath);
+  const res = await fetch(url.toString());
+  if (!res.ok) throw new Error(await parseApiError(res, "读取知识库文档详情失败"));
+  return (await res.json()) as import("../types/api").WikiDocDetail;
+}
+
+export async function saveWikiDoc(
+  baseUrl: string,
+  accountId: string,
+  payload: import("../types/api").WikiDocSaveRequest,
+  isOperatorHuman = true,
+): Promise<import("../types/api").WikiDocDetail> {
+  const url = new URL(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/wiki/doc`);
+  url.searchParams.set("is_operator_human", String(isOperatorHuman));
+  const res = await fetch(url.toString(), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "保存知识库文档失败"));
+  return (await res.json()) as import("../types/api").WikiDocDetail;
+}
+
+export async function searchWikiDocs(
+  baseUrl: string,
+  accountId: string,
+  query: string,
+  limit = 5,
+): Promise<import("../types/api").WikiSearchHit[]> {
+  const url = new URL(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/wiki/search`);
+  url.searchParams.set("q", query);
+  url.searchParams.set("limit", String(limit));
+  const res = await fetch(url.toString());
+  if (!res.ok) throw new Error(await parseApiError(res, "检索知识库失败"));
+  return (await res.json()) as import("../types/api").WikiSearchHit[];
+}
+
+export async function fetchAccountMemories(
+  baseUrl: string,
+  accountId: string,
+  limit = 50,
+): Promise<import("../types/api").MemoryItem[]> {
+  const url = new URL(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/memories`);
+  url.searchParams.set("limit", String(limit));
+  const res = await fetch(url.toString());
+  if (!res.ok) throw new Error(await parseApiError(res, "获取记忆列表失败"));
+  return (await res.json()) as import("../types/api").MemoryItem[];
+}
+
+export async function addAccountMemory(
+  baseUrl: string,
+  accountId: string,
+  payload: import("../types/api").MemoryAddRequest,
+): Promise<import("../types/api").MemoryItem> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/memories`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "新增记忆失败"));
+  return (await res.json()) as import("../types/api").MemoryItem;
+}
+
+export async function renderSocialCard(
+  baseUrl: string,
+  payload: import("../types/api").CardRenderRequest,
+): Promise<import("../types/api").CardRenderResult> {
+  const res = await fetch(`${baseUrl}/api/v1/social/cards/render`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "渲染社媒卡片失败"));
+  return (await res.json()) as import("../types/api").CardRenderResult;
+}
+
+export async function checkContentQA(
+  baseUrl: string,
+  payload: import("../types/api").QACheckRequest,
+): Promise<import("../types/api").QACheckResult> {
+  const res = await fetch(`${baseUrl}/api/v1/social/qa/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "执行独立质检失败"));
+  return (await res.json()) as import("../types/api").QACheckResult;
+}
+
+export async function createDraftVariants(
+  baseUrl: string,
+  accountId: string,
+  payload: import("../types/api").CreateDraftsRequest,
+): Promise<import("../types/api").CreationDraftVariant[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/drafts/create`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "起草多版本内容失败"));
+  return (await res.json()) as import("../types/api").CreationDraftVariant[];
+}
+
+export async function fetchAccountDrafts(
+  baseUrl: string,
+  accountId: string,
+): Promise<import("../types/api").CreationDraftVariant[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/drafts`);
+  if (!res.ok) throw new Error(await parseApiError(res, "获取草稿列表失败"));
+  return (await res.json()) as import("../types/api").CreationDraftVariant[];
+}
+
+// --- Phase F: Controlled Execution & Weekly Review API ---
+
+export async function executePublish(
+  baseUrl: string,
+  accountId: string,
+  payload: import("../types/api").PublishTaskRequest,
+): Promise<import("../types/api").PublishExecutionResult> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/publish/execute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "执行发布失败"));
+  return (await res.json()) as import("../types/api").PublishExecutionResult;
+}
+
+export async function routeCommentIntent(
+  baseUrl: string,
+  payload: import("../types/api").CommentRouteRequest,
+): Promise<import("../types/api").CommentRoutingDecision> {
+  const res = await fetch(`${baseUrl}/api/v1/social/comments/route`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "评论意图分流路由失败"));
+  return (await res.json()) as import("../types/api").CommentRoutingDecision;
+}
+
+export async function generateWeeklyReview(
+  baseUrl: string,
+  accountId: string,
+): Promise<import("../types/api").WeeklyReviewReport> {
+  const res = await fetch(`${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/weekly-review/generate`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "生成周度复盘报告失败"));
+  return (await res.json()) as import("../types/api").WeeklyReviewReport;
+}
+
+export async function applyWeeklyReview(
+  baseUrl: string,
+  payload: import("../types/api").WeeklyReviewApplyRequest,
+): Promise<boolean> {
+  const res = await fetch(`${baseUrl}/api/v1/social/weekly-review/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "应用周度复盘反写失败"));
+  const data = (await res.json()) as { success: boolean };
+  return data.success;
+}
+
