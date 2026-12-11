@@ -6,6 +6,7 @@ import type {
   ApprovalMode,
   AuditLogCreateRequest,
   AuditLogEntry,
+  CandidateSignal,
   CircuitBreakerResetRequest,
   CircuitBreakerStatus,
   CircuitBreakerTripRequest,
@@ -18,7 +19,21 @@ import type {
   EngineStatusInfo,
   ExtensionsStatusResponse,
   HealthResponse,
+  LeadClue,
+  MorningGateBatch,
+  MorningGateDecisionRequest,
+  NotifierChannelUpdate,
+  NotifiersConfigResponse,
+  NotifierSendResult,
+  NotifierTestRequest,
+  OCRRuntimeStatus,
+  OwnMetrics7dSnapshot,
+  OwnMetricsEvaluateRequest,
+  PerceptionCollectRequest,
+  PerceptionCollectResponse,
+  RssSourceItem,
   SchedulerStatus,
+  ScreenPostDigest,
   SlotCheckRequest,
   SlotCheckResponse,
   SocialAccount,
@@ -658,4 +673,173 @@ export async function fetchSocialExtensionsStatus(
   const res = await fetch(`${baseUrl}/api/v1/social/extensions/status`);
   if (!res.ok) throw new Error(await parseApiError(res, "读取扩展桥接槽状态失败"));
   return (await res.json()) as ExtensionsStatusResponse;
+}
+
+// --- Phase D (M2): Perception, RapidOCR, RSS & Morning Gate APIs ---
+
+export async function fetchOcrRuntimeStatus(baseUrl: string): Promise<OCRRuntimeStatus> {
+  const res = await fetch(`${baseUrl}/api/v1/social/ocr/status`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取 OCR 运行时状态失败"));
+  return (await res.json()) as OCRRuntimeStatus;
+}
+
+export async function benchmarkDeviceOcr(
+  baseUrl: string,
+  serial: string,
+): Promise<ScreenPostDigest> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/ocr/benchmark/${encodeURIComponent(serial)}`,
+    { method: "POST" },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "真机 OCR 测速失败"));
+  return (await res.json()) as ScreenPostDigest;
+}
+
+export async function fetchRssSources(baseUrl: string): Promise<RssSourceItem[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/rss-sources`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取 RSS 订阅源失败"));
+  return (await res.json()) as RssSourceItem[];
+}
+
+export async function updateRssSources(
+  baseUrl: string,
+  sources: RssSourceItem[],
+): Promise<RssSourceItem[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/rss-sources`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sources }),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "更新 RSS 订阅源失败"));
+  return (await res.json()) as RssSourceItem[];
+}
+
+export async function collectAndScoreSignals(
+  baseUrl: string,
+  accountId: string,
+  payload: PerceptionCollectRequest,
+): Promise<PerceptionCollectResponse> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/perception/collect-and-score`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "多源感知采集评分失败"));
+  return (await res.json()) as PerceptionCollectResponse;
+}
+
+export async function fetchAccountSignals(
+  baseUrl: string,
+  accountId: string,
+): Promise<CandidateSignal[]> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/signals`,
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "读取账号候选信号失败"));
+  return (await res.json()) as CandidateSignal[];
+}
+
+export async function fetchAccountLeads(
+  baseUrl: string,
+  accountId: string,
+): Promise<LeadClue[]> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/leads`,
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "读取账号潜客线索失败"));
+  return (await res.json()) as LeadClue[];
+}
+
+export async function evaluateAccount7dMetrics(
+  baseUrl: string,
+  accountId: string,
+  payload: OwnMetricsEvaluateRequest,
+): Promise<OwnMetrics7dSnapshot> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/metrics-7d/evaluate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "近7日数据体检失败"));
+  return (await res.json()) as OwnMetrics7dSnapshot;
+}
+
+export async function fetchMorningGateBatches(
+  baseUrl: string,
+  accountId?: string,
+): Promise<MorningGateBatch[]> {
+  const query = accountId ? `?account_id=${encodeURIComponent(accountId)}` : "";
+  const res = await fetch(`${baseUrl}/api/v1/social/morning-gate/batches${query}`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取晨间选题批次失败"));
+  return (await res.json()) as MorningGateBatch[];
+}
+
+export async function pushMorningGateBatch(
+  baseUrl: string,
+  accountId: string,
+  maxItems = 3,
+): Promise<MorningGateBatch> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/accounts/${encodeURIComponent(accountId)}/morning-gate/push?max_items=${maxItems}`,
+    { method: "POST" },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "推送晨间选题批次失败"));
+  return (await res.json()) as MorningGateBatch;
+}
+
+export async function decideMorningGateBatch(
+  baseUrl: string,
+  batchId: string,
+  payload: MorningGateDecisionRequest,
+): Promise<MorningGateBatch> {
+  const res = await fetch(
+    `${baseUrl}/api/v1/social/morning-gate/${encodeURIComponent(batchId)}/decide`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw new Error(await parseApiError(res, "放行拍板决策失败"));
+  return (await res.json()) as MorningGateBatch;
+}
+
+export async function fetchNotifiersConfig(
+  baseUrl: string,
+): Promise<NotifiersConfigResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/social/notifiers/config`);
+  if (!res.ok) throw new Error(await parseApiError(res, "读取通知通道配置失败"));
+  return (await res.json()) as NotifiersConfigResponse;
+}
+
+export async function updateNotifiersConfig(
+  baseUrl: string,
+  channels: NotifierChannelUpdate[],
+): Promise<NotifiersConfigResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/social/notifiers/config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ channels }),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "更新通知通道配置失败"));
+  return (await res.json()) as NotifiersConfigResponse;
+}
+
+export async function testNotifiersSend(
+  baseUrl: string,
+  payload: NotifierTestRequest,
+): Promise<NotifierSendResult[]> {
+  const res = await fetch(`${baseUrl}/api/v1/social/notifiers/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "发送测试通知失败"));
+  return (await res.json()) as NotifierSendResult[];
 }

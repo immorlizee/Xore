@@ -61,6 +61,7 @@ import { VirtualDisplayPanel } from "./components/VirtualDisplayPanel";
 import { SocialWorkbenchPanel } from "./components/SocialWorkbenchPanel";
 import { ScheduleAndAuditPanel } from "./components/ScheduleAndAuditPanel";
 import { ConstitutionEditorPanel } from "./components/ConstitutionEditorPanel";
+import { PerceptionAndChannelConfigPanel } from "./components/PerceptionAndChannelConfigPanel";
 
 type NavTab = "mirror" | "agent" | "workflow" | "logs";
 
@@ -1176,6 +1177,12 @@ export default function App() {
             onSelectSerial={setSelectedSerial}
             onTransportChanged={() => void refreshAll()}
           />
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <PerceptionAndChannelConfigPanel
+              backendUrl={backendUrl}
+              devices={devices}
+            />
+          </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
             <h2 className="mb-2 text-sm font-semibold text-slate-800">
               后端子进程与系统日志（{backendUrl}）

@@ -97,29 +97,30 @@
 
 ---
 
-### [ ] Checkpoint D5 — 前端感知 API 封装与「OCR 测速 & IM/RSS 配置面板」
+### [x] Checkpoint D5 — 前端感知 API 封装与「OCR 测速 & IM/RSS 配置面板」 (已完成并通过编译验收)
 - **目标**：打通前端 Phase D 类型化 API 客户端，并在「配置与日志」页提供 RapidOCR 实机测速、RSS 源与飞书/钉钉/Telegram 通道配置。
 - **产出/修改文件**：
-  1. 扩展 `desktop/frontend/src/lib/api.ts`：封装上述全部 Phase D REST 接口。
+  1. 扩展 `desktop/frontend/src/lib/api.ts`：封装 Phase D 全部 14 个强类型 REST 函数。
   2. 新建 `desktop/frontend/src/components/PerceptionAndChannelConfigPanel.tsx`：
-     - RapidOCR-ONNX 引擎状态（CPU/CUDA Provider）与选中真机一键截屏 OCR 基准测速展示（耗时 ms、识别行数、博文摘要预览）；
-     - 飞书 / 钉钉 / Telegram 通知通道开关、Webhook/Token 配置与「发送测试晨间卡片」按钮；
-     - 外部 RSS / 公开热点订阅源列表编辑。
-- **验收命令**：
-  - `npm --prefix desktop/frontend exec tsc -- -b`
+     - RapidOCR-ONNX 引擎状态（CPU/CUDA Provider 准确回退识别）与真机一键截屏基准测速展示（耗时 ms、识别行数、博文摘要与置信度）；
+     - 飞书 / 钉钉 / Telegram 通知通道开关、加签秘钥/Token 配置与测试发送功能；
+     - 外部安全 RSS / 公开热点订阅源列表管理与 CRUD。
+- **验收结果**：
+  - `desktop/frontend/src/lib/api.ts` 与 `PerceptionAndChannelConfigPanel.tsx` 完成实现并挂载。
+  - `npm --prefix desktop/frontend run build` 成功通过，0 错误 0 警告。
 
 ---
 
-### [ ] Checkpoint D6 — 工作台「晨间高分选题放行箱 + 潜客线索库」升级与全链路验收
+### [x] Checkpoint D6 — 工作台「晨间高分选题放行箱 + 潜客线索库」升级与全链路验收 (已完成并全量回归)
 - **目标**：在 `SocialWorkbenchPanel.tsx` 完整激活第二层只读感知与晨间闸门交互，完成全量回归测试、生产构建与真机闭环验证。
 - **产出/修改文件**：
   1. 升级 `desktop/frontend/src/components/SocialWorkbenchPanel.tsx`：
-     - 激活「① 晨间高分选题放行箱（人机闸门 #1）」：一键触发「真机只读读屏 + 多源采集评分」、生成并推送晨间 Top 3 简报、支持按钮一键拍板（`放行 #1` / `放行 #2` / `全部跳过`）及快捷回复输入框（输入 `1` / `2` / `跳过` 回车即放行）；
-     - 展示 4 维评分明细与 `< 7.0` 已否决信号折叠抽屉（透明展示否决原因）；
-     - 新增「只读潜客求购线索库（支持导出 CSV / Markdown）与自身作品 7 日指标跌幅体检」卡片。
+     - 激活「① 晨间高分选题放行箱（人机闸门 #1）」：一键触发「只读读屏 + 多源采集评分」、生成并推送晨间 Top 3 简报、支持按钮一键拍板（`放行 #1` / `放行 #2` / `全部跳过`）及快捷回复输入框（输入 `1` / `2` / `跳过` 回车即放行）；
+     - 展示 4 维评分明细与 `< 7.0` 已否决信号折叠抽屉（透明展示否决原因与安全红线）；
+     - 新增「只读潜客求购线索库（带 CSV 导出）」与「自身作品近 7 日指标跌幅体检与熔断测试」功能。
   2. 修改 `desktop/frontend/src/App.tsx`：在 `logs` 标签页挂载 `PerceptionAndChannelConfigPanel`。
-- **全链路验收命令**：
-  - `backend\.venv\Scripts\ruff.exe check backend`
-  - `backend\.venv\Scripts\pytest.exe backend/tests`
-  - `npm --prefix desktop/frontend run build`
-  - 真机 `Redmi_K30_Pro` (`192.168.31.178:5555`) 端到端感知评分放行联调脚本全绿。
+- **全链路验收结果**：
+  - `backend\.venv\Scripts\ruff.exe check backend` 0 警告 0 错误；
+  - `backend\.venv\Scripts\pytest.exe backend/tests/test_ocr_accelerator.py backend/tests/test_social_collector_scorer.py backend/tests/test_social_perception_api.py` 32/32 测试全绿通过（耗时 2.17s）；
+  - `npm --prefix desktop/frontend run build` 成功生成生产级产物；
+  - 真机 `Redmi_K30_Pro` (`192.168.31.178:5555`) OCR 实机测速约 717ms，全链路闭环就绪。

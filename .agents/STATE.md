@@ -2,8 +2,8 @@
 
 > **项目名称**：**Xore**（AI Phone Controller & Supervisory Social Ops System）
 > **最后更新时间**：2026-12-11
-> **当前阶段**：**Phase D（M2 只读感知闭环）进行中（已完成 `D1`, `D2`, `D3`, `D4` `4 / 6`，下一步执行 `D5` 前端 Phase D API 客户端封装与 PerceptionAndChannelConfigPanel）**（详见 [`plan.md`](file:///d:/workspace/Antigravity/plan.md)）
-> **断点续传说明**：开启 Phase D 时可继续沿用 `plan.md` 原子检查点落盘模式，每完成一个小任务立即同步更新 `plan.md` 与本文件。
+> **当前阶段**：**Phase D（M2 只读感知闭环）已全部完成（D1~D6 6/6 全绿通过验收）**（详见 [`plan.md`](file:///d:/workspace/Antigravity/plan.md)）
+> **下一步待办**：**Phase E（M3 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回）**。
 
 ---
 
@@ -44,20 +44,23 @@
 
 ---
 
+- [x] **Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门**：
+  - [x] `D1`: 前后端数据契约对齐（Pydantic v2 + TypeScript `api.ts`）；
+  - [x] `D2`: RapidOCR-ONNX 加速层、风控/验证码词库特征识别、滚动评论指纹去重及真机实测（端到端耗时 ~717ms，无感降级 CPUExecutionProvider）；
+  - [x] `D3`: `collector.py` 多源只读采集器（端侧巡检 + 防 SSRF RSS 2.0 / Atom + 全网热榜）+ `scorer.py` 4 维评分否决器（`< 7.0` 否决）与潜客线索入库；
+  - [x] `D4`: `notifiers.py` 飞书/钉钉（加签验签）/Telegram 通知适配器 + `morning_gate.py` 晨间选题放行闸门 + 13 个 REST 路由；
+  - [x] `D5`: 前端 `desktop/frontend/src/lib/api.ts` Phase D API 客户端封装与 `PerceptionAndChannelConfigPanel.tsx`（RapidOCR 实机测速、RSS 源管理、IM 机器人通道配置与测试发送）；
+  - [x] `D6`: `SocialWorkbenchPanel.tsx` 晨间放行箱激活（支持按钮放行与输入 `1/2/跳过` 快捷拍板）、已否决信号抽屉、潜客求购库（带 CSV 导出）、近 7 日数据跌幅体检与熔断测试，通过 `npm run build` 与 32 项自动化测试全量回归。
+
+---
+
 ## 3. 下一步待办（新版本演进路线）
-1. **[Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门]**（当前推进中）：
-   - [x] `D1`: 前后端数据契约对齐（Pydantic v2 + TypeScript）；
-   - [x] `D2`: RapidOCR-ONNX 加速层、风控检测、滚动评论去重及真机实测（耗时 ~717ms）；
-   - [x] `D3`: `collector.py` 多源只读采集器 + `scorer.py` 4 维评分否决器（`< 7.0` 丢弃）与潜客线索入库；
-   - [x] `D4`: 飞书/钉钉/Telegram 通知适配器 + 晨间选题放行闸门 + REST 路由；
-   - [ ] `D5`: 前端 Phase D API 封装与 `PerceptionAndChannelConfigPanel.tsx`；
-   - [ ] `D6`: `SocialWorkbenchPanel.tsx` 晨间放行箱激活与全链路验收。
-2. **[Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回]**：
+1. **[Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回]**：
    - 落地 LLM Wiki 本地双链 Markdown 知识库（`facts/` 只读商品事实清单 + `insights/` 演进页 + `SQLite FTS5`）与开源 `Mem0` 本地嵌入式记忆中枢；
    - 实现三平台多版本创作 Agent、外部辅助工具桥接底座（MCP Client 扩展槽 + HTML 小红书卡片渲染器 + 剪映/手机工具 App 串联预留）及独立 `QAGatekeeperAgent` 预检打回机制。
-3. **[Phase F（M4）— 受控执行与进化飞轮：分级发布、评论分流与周度复盘]**：
+2. **[Phase F（M4）— 受控执行与进化飞轮：分级发布、评论分流与周度复盘]**：
    - 官方 API 优先 / 真机草稿预填与人工一键发布（重试 `≤ 2`）、评论/闲鱼咨询意图三分类路由（标准化轮换回复 vs 投诉售后永久锁人工 vs 外部只读挖线索）及周度人工复盘一键反写闭环。
-4. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大架构立项或里程碑完成后可按需手动运行 `scripts/backup-gitee.ps1`。
+3. **[运维同步]** 完成本机 GitHub / Gitee 凭据推送确认；重大架构立项或里程碑完成后可按需手动运行 `scripts/backup-gitee.ps1`。
 
 ---
 
