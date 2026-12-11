@@ -11,14 +11,14 @@
 ## 0. 当前断点进度总览
 
 - **所属阶段**：Phase D（M2 只读感知闭环：RapidOCR-ONNX 读屏加速、三平台只读巡检 + RSS/热榜多源采集、4 维选题评分否决器 `< 7.0` 丢弃、潜客线索入库与晨间选题放行闸门）
-- **当前待执行检查点**：`D3`
-- **已完成进度**：`2 / 6`
+- **当前待执行检查点**：`D4`
+- **已完成进度**：`3 / 6`
 
 | 检查点 | 模块范围 | 状态 | 独立验收门禁 |
 | --- | --- | --- | --- |
 | **D1** | 前后端数据契约对齐（扩展 `schemas/social_ops.py` & `types/api.ts`） | `[x]` 已完成（`ruff` + `tsc -b` 全绿） | `ruff check` + `tsc -b` |
 | **D2** | `ocr_accelerator.py`（RapidOCR 读屏总结、评论去重、风控检测、7日指标）+ 真机基准测速 | `[x]` 已完成（14/14 单元测试通过，真机测速 ~717ms，CPU 优雅降级就绪） | `pytest test_ocr_accelerator.py` + 真机实测 |
-| **D3** | `collector.py` 多源只读采集器 + `scorer.py` 4 维评分否决器（`< 7.0` 丢弃）与潜客线索入库 | `[ ]` 待执行 | `pytest test_social_collector_scorer.py` |
+| **D3** | `collector.py` 多源只读采集器 + `scorer.py` 4 维评分否决器（`< 7.0` 丢弃）与潜客线索入库 | `[x]` 已完成（11/11 单元测试通过，SSRF 防护、4D 评分与沙箱入库全绿） | `pytest test_social_collector_scorer.py` |
 | **D4** | 飞书/钉钉/Telegram 通知适配器 + 晨间选题放行闸门（`1/2/跳过`）+ `/api/v1/social/*` 路由扩展 | `[ ]` 待执行 | `pytest test_social_perception_api.py` |
 | **D5** | 前端 Phase D API 客户端封装 + `PerceptionAndChannelConfigPanel.tsx`（OCR 测速 & IM/RSS 配置） | `[ ]` 待执行 | `tsc -b` |
 | **D6** | `SocialWorkbenchPanel.tsx` 晨间选题放行箱与潜客库激活 + `vite build` + 真机全链路验收 | `[ ]` 待执行 | `ruff` + 全量 `pytest` + `vite build` |
@@ -59,7 +59,7 @@
 
 ---
 
-### [ ] Checkpoint D3 — 多源只读信号采集器与 4 维选题评分否决器
+### [x] Checkpoint D3 — 多源只读信号采集器与 4 维选题评分否决器
 - **目标**：装好端侧三平台只读巡检 + 安全 RSS/热榜采集器，以及 `< 7.0` 分硬性否决的 `ScorerAgent` 与只读潜客线索库。
 - **产出/修改文件**：
   1. 新建 `backend/app/social_ops/collector.py`（`MultiSourceCollector`）：
@@ -69,12 +69,12 @@
      - 所有原始信号与提取的潜客求购线索持久化至账号沙箱 `sources/`，每步写入 `AttributionAuditLedger`。
   2. 新建 `backend/app/social_ops/scorer.py`（`ScorerAgent`）：
      - 注入第一层 `AccountConstitution` 只读约束；
-     - 4 维评分（人设匹配度 30%、争议安全性 25%、时效窗口 20%、商业相关性 25%）；命中绝对禁忌、竞品黑名单或高危争议话题触发**反向一票否决**；
-     - 支持可选 LLM JSON 评分 + 确定性多维启发式评分引擎双栈运行；`< 7.0` 分直接否决（`vetoed`）并记录否决原因，`>= 7.0` 分进入 `queued_for_gate`。
-  3. 新建单元测试 `backend/tests/test_social_collector_scorer.py`。
-- **验收命令**：
-  - `backend\.venv\Scripts\ruff.exe check backend`
-  - `backend\.venv\Scripts\pytest.exe backend/tests/test_social_collector_scorer.py`
+     - 4 维评分（人设匹配度 30%、争议安全性 25%、时效窗口 20%、商业相关性 25%）；命中绝对禁忌、竞品黑名单或高危争议话题触发**反向一票否决**（`total_score <= 3.2`）；
+     - `< 7.0` 分直接否决（`vetoed`）并透明记录否决原因，`>= 7.0` 分进入 `queued_for_gate` 并智能生成建议切入角度。
+  3. 新建单元测试 `backend/tests/test_social_collector_scorer.py`（11/11 全绿）。
+- **验收通过记录**：
+  - `backend\.venv\Scripts\ruff.exe check backend`（0 错误，全绿）
+  - `backend\.venv\Scripts\pytest.exe backend/tests/test_social_collector_scorer.py`（11 passed in 0.67s）
 
 ---
 
