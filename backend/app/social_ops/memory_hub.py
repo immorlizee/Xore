@@ -158,9 +158,7 @@ class LocalEmbeddedMemoryHub(MemoryHubBase):
         matched.sort(key=lambda x: x[0], reverse=True)
         return [m[1] for m in matched[:limit]]
 
-    def list_account_memories(
-        self, account_id: str, limit: int = 50
-    ) -> list[dict[str, Any]]:
+    def list_account_memories(self, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
         items = self._load()
         return [i for i in items if i.get("account_id") == account_id][:limit]
 

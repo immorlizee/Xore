@@ -544,7 +544,7 @@ def test_transport_rest_and_ws_endpoints(tmp_path: Path, monkeypatch) -> None:
     assert r_unlock.json()["status"]["active_display_id"] == 3
 
     # 4. WebSocket `/api/v1/ws/screen/{serial}` streams virtual screen JPEG & routes tap
-    with client.websocket_connect(f"/api/v1/ws/screen/{serial}?fps=15") as sock:
+    with client.websocket_connect(f"/api/v1/ws/screen/{serial}?fps=15&mode=jpeg") as sock:
         frame = sock.receive_bytes()
         assert frame == dd.jpeg_frame
         sock.send_text(json.dumps({"type": "tap", "x": 321, "y": 654}))

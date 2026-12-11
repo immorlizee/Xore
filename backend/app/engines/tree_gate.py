@@ -71,7 +71,7 @@ class TreeHealthReport:
             flag_str = f" [{'/'.join(flags)}]" if flags else ""
             safe_label = el.label.replace("\n", " ").strip()[:40]
             lines.append(
-                f"[{el.index}] {el.kind} \"{safe_label}\" ({el.center_x},{el.center_y}){flag_str}"
+                f'[{el.index}] {el.kind} "{safe_label}" ({el.center_x},{el.center_y}){flag_str}'
             )
         return "\n".join(lines)
 
@@ -213,8 +213,7 @@ def inspect_and_prune_tree(
     if meaningful_count < sparse_min_nodes:
         route = RouteLevel.LEVEL_3_VISION
         reason = (
-            f"有效节点数 ({meaningful_count}) 低于视觉阈值 ({sparse_min_nodes})，"
-            "主动切换视觉兜底"
+            f"有效节点数 ({meaningful_count}) 低于视觉阈值 ({sparse_min_nodes})，主动切换视觉兜底"
         )
     elif opaque_ratio > opaque_ratio_threshold and meaningful_count < healthy_min_nodes:
         route = RouteLevel.LEVEL_3_VISION

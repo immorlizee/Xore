@@ -327,9 +327,7 @@ class TimeSlotMutexScheduler:
         )
         with self._lock:
             paused, slots = self._load_persisted()
-            last_switch = {
-                dev: ts.isoformat() for dev, (_, ts, _) in self._last_release.items()
-            }
+            last_switch = {dev: ts.isoformat() for dev, (_, ts, _) in self._last_release.items()}
             return SchedulerStatus(
                 paused=paused,
                 active_locks=dict(self._active_locks),

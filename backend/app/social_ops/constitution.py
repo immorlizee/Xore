@@ -68,9 +68,7 @@ def build_default_constitution(
         lore=["坚持实测说话，拒绝夸大吹嘘，用朋友聊天的口吻讲清楚优缺点。"],
         topics=[niche, "实测避坑", "真实体验"],
         adjectives=["真诚", "接地气", "克制", "有干货"],
-        post_examples=[
-            f"用了两周才敢来聊这个{niche}细节：优点很明显，但有两个小槽点提前说清。"
-        ],
+        post_examples=[f"用了两周才敢来聊这个{niche}细节：优点很明显，但有两个小槽点提前说清。"],
         message_examples=[
             [
                 ElizaMessageTurn(user="路人买家", text="这个怎么选不踩坑？"),

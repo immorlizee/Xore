@@ -133,9 +133,7 @@ class TestScorerAgent4D:
         assert len(card.suggested_angles) >= 1
         assert "符合人设调性" in card.verdict_reason
 
-    def test_evaluate_signal_off_topic_veto(
-        self, test_constitution: AccountConstitution
-    ) -> None:
+    def test_evaluate_signal_off_topic_veto(self, test_constitution: AccountConstitution) -> None:
         scorer = ScorerAgent(test_constitution, default_threshold=7.0)
         signal = CandidateSignal(
             signal_id="sig_test_02",
@@ -153,9 +151,7 @@ class TestScorerAgent4D:
         assert card.hard_vetoed is False
         assert "否决" in card.verdict_reason
 
-    def test_evaluate_signal_hard_taboo_veto(
-        self, test_constitution: AccountConstitution
-    ) -> None:
+    def test_evaluate_signal_hard_taboo_veto(self, test_constitution: AccountConstitution) -> None:
         scorer = ScorerAgent(test_constitution, default_threshold=7.0)
         signal = CandidateSignal(
             signal_id="sig_test_03",
@@ -254,9 +250,7 @@ class TestMultiSourceCollector:
         breaker._save_all(all_states)
 
         req = PerceptionCollectRequest()
-        res = collector.collect_and_score(
-            account_id, SocialPlatform.XIAOHONGSHU, req
-        )
+        res = collector.collect_and_score(account_id, SocialPlatform.XIAOHONGSHU, req)
         assert res.circuit_tripped is True
         assert res.collected_count == 0
 

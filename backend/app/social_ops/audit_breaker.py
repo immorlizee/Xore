@@ -154,10 +154,7 @@ class AttributionAuditLedger:
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         safe_limit = max(1, min(500, limit))
-        sql = (
-            f"SELECT * FROM audit_ledger {where_sql} "
-            "ORDER BY timestamp DESC, rowid DESC LIMIT ?"
-        )
+        sql = f"SELECT * FROM audit_ledger {where_sql} ORDER BY timestamp DESC, rowid DESC LIMIT ?"
         params.append(safe_limit)
 
         with self._lock, self._connect() as conn:
@@ -206,10 +203,7 @@ class AccountCircuitBreaker:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 return {}
-            return {
-                acc_id: CircuitBreakerStatus.model_validate(val)
-                for acc_id, val in raw.items()
-            }
+            return {acc_id: CircuitBreakerStatus.model_validate(val) for acc_id, val in raw.items()}
         except (json.JSONDecodeError, ValueError):
             return {}
 

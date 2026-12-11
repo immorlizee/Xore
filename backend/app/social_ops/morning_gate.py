@@ -54,9 +54,7 @@ def parse_morning_gate_reply(reply_text: str, max_options: int) -> tuple[str, li
 
     digits = re.findall(r"\d+", clean)
     if not digits:
-        raise ValueError(
-            "无法识别的指令：请回复选题序号（如 '1'、'2'、'1,2'）或回复 '跳过' 放弃。"
-        )
+        raise ValueError("无法识别的指令：请回复选题序号（如 '1'、'2'、'1,2'）或回复 '跳过' 放弃。")
 
     matched: list[int] = []
     for d in digits:
@@ -152,9 +150,7 @@ class MorningSelectionGate:
         if not candidates:
             # Fallback 1: take signals with highest score that are not hard vetoed
             candidates = [
-                s
-                for s in all_signals
-                if s.score_card is not None and not s.score_card.hard_vetoed
+                s for s in all_signals if s.score_card is not None and not s.score_card.hard_vetoed
             ]
 
         items: list[MorningGateItem] = []
@@ -232,8 +228,7 @@ class MorningSelectionGate:
                 rule_triggered="morning_gate_pushed",
                 input_summary=f"为账号 {display_name} 遴选并推送 Top {len(items)} 晨间选题",
                 output_summary=(
-                    f"已生成批次 {batch_id}，"
-                    f"推送渠道: {', '.join(channels) or '本地工作台'}"
+                    f"已生成批次 {batch_id}，推送渠道: {', '.join(channels) or '本地工作台'}"
                 ),
                 confidence=1.0,
                 approval_mode=ApprovalMode.MANUAL_APPROVAL,
@@ -322,8 +317,7 @@ class MorningSelectionGate:
                 rule_triggered="morning_gate_human_decision",
                 input_summary=f"操作人 [{req.operator_name}] 回复拍板指令: '{req.reply_text}'",
                 output_summary=(
-                    f"决策状态: {status}，放行序号: {indices}，"
-                    f"放行信号: {list(approved_sig_ids)}"
+                    f"决策状态: {status}，放行序号: {indices}，放行信号: {list(approved_sig_ids)}"
                 ),
                 confidence=1.0,
                 approval_mode=ApprovalMode.MANUAL_APPROVAL,

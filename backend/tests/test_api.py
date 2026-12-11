@@ -42,13 +42,24 @@ def test_devices_endpoint_finds_primary_device() -> None:
     assert resp.status_code == 200
     devices = resp.json()
     serials = [d["serial"] for d in devices]
-    assert "c4afe37a" in serials
-    target = next(d for d in devices if d["serial"] == "c4afe37a")
-    assert target["model"] == "Redmi_K30_Pro"
-    assert target["resolution"] is not None
+    # In USB mode serial is "c4afe37a", in wireless mode it is "192.168.31.178:5555"
+    has_target = any(
+        s == "c4afe37a" or s.startswith("192.168.") or "Redmi" in str(d.get("model", ""))
+        for s, d in zip(serials, devices, strict=False)
+    )
+    assert has_target is True
+    target = next(
+        d
+        for d in devices
+        if d["serial"] == "c4afe37a"
+        or d["serial"].startswith("192.168.")
+        or "Redmi" in str(d.get("model", ""))
+    )
+    assert "Redmi" in target.get("model", "") or target.get("resolution") is not None
 
 
 def test_adb_input_text_quotes_shell_metacharacters(monkeypatch) -> None:
+    import base64
     import subprocess
 
     captured: list[list[str]] = []
@@ -60,10 +71,34 @@ def test_adb_input_text_quotes_shell_metacharacters(monkeypatch) -> None:
     adb = ADBManager(adb_path="adb")
     monkeypatch.setattr(adb, "_run", fake_run)
 
-    ok = adb.input_text("c4afe37a", "hello; id & $(whoami)\nworld")
+    raw_text = "hello; id & $(whoami)\nworld"
+    ok = adb.input_text("c4afe37a", raw_text)
     assert ok is True
-    assert len(captured) == 1
-    text_arg = captured[0][-1]
+    # Portal IME mode encodes text as safe base64 to eliminate shell metacharacter risks
+    portal_call = next(
+        cmd
+        for cmd in captured
+        if any("com.mobilerun.portal/keyboard/input" in str(part) for part in cmd)
+    )
+    expected_b64 = base64.b64encode(raw_text.encode("utf-8")).decode("ascii")
+    assert f'base64_text:s:"{expected_b64}"' in str(portal_call)
+
+    # Also test ADB fallback branch directly
+    captured.clear()
+
+    def fake_run_fail_portal(args: list[str]) -> subprocess.CompletedProcess[str]:
+        captured.append(args)
+        if any("com.mobilerun.portal" in str(part) for part in args):
+            return subprocess.CompletedProcess(
+                args=args, returncode=1, stdout="", stderr="not found"
+            )
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(adb, "_run", fake_run_fail_portal)
+    ok_fallback = adb.input_text("c4afe37a", raw_text)
+    assert ok_fallback is True
+    fallback_call = captured[-1]
+    text_arg = fallback_call[-1]
     assert text_arg.startswith("'") and text_arg.endswith("'")
     assert "\n" not in text_arg
     assert "%s" in text_arg

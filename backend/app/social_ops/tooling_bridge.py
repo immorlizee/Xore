@@ -86,17 +86,19 @@ class ExternalToolingBridge:
         # If adb_manager is provided, perform adb push and broadcast scan
         if adb_manager:
             adb_manager.run_adb(["-s", device_serial, "push", str(media_file), dest_remote_path])
-            adb_manager.run_adb([
-                "-s",
-                device_serial,
-                "shell",
-                "am",
-                "broadcast",
-                "-a",
-                "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-                "-d",
-                f"file://{dest_remote_path}",
-            ])
+            adb_manager.run_adb(
+                [
+                    "-s",
+                    device_serial,
+                    "shell",
+                    "am",
+                    "broadcast",
+                    "-a",
+                    "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                    "-d",
+                    f"file://{dest_remote_path}",
+                ]
+            )
 
         return {
             "success": True,
@@ -106,4 +108,3 @@ class ExternalToolingBridge:
             "dest_remote_path": dest_remote_path,
             "scanned": adb_manager is not None,
         }
-

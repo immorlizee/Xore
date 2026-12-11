@@ -141,8 +141,7 @@ def list_devices(
     details: bool = Query(
         default=False,
         description=(
-            "Fetch resolution, Android version, WLAN IP, Portal status, "
-            "and active TransportAdapter"
+            "Fetch resolution, Android version, WLAN IP, Portal status, and active TransportAdapter"
         ),
     ),
 ) -> list[DeviceInfo]:

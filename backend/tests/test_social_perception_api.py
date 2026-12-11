@@ -100,9 +100,7 @@ class TestPerceptionCollectAndMorningGate:
         assert res.status_code == 200
         return res.json()["account_id"]
 
-    def test_collect_and_score_pipeline(
-        self, client: TestClient, test_account: str
-    ) -> None:
+    def test_collect_and_score_pipeline(self, client: TestClient, test_account: str) -> None:
         mock_comments = [
             ExtractedCommentItem(
                 comment_id="cmt_lead_01",
@@ -205,9 +203,7 @@ class TestPerceptionCollectAndMorningGate:
         assert st_resp.status_code == 200
         assert st_resp.json()["trip_reason"] == "metrics_drop_40pct"
 
-    def test_morning_gate_push_and_decide_flow(
-        self, client: TestClient, test_account: str
-    ) -> None:
+    def test_morning_gate_push_and_decide_flow(self, client: TestClient, test_account: str) -> None:
         # Push batch
         push_resp = client.post(
             f"/api/v1/social/accounts/{test_account}/morning-gate/push?max_items=3"

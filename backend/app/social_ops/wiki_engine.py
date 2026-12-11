@@ -85,7 +85,7 @@ class LLMWikiEngine:
         if not match:
             return {}, text
         fm_text = match.group(1)
-        body = text[match.end():]
+        body = text[match.end() :]
         try:
             parsed = yaml.safe_load(fm_text)
             return (parsed if isinstance(parsed, dict) else {}), body
@@ -283,7 +283,9 @@ class LLMWikiEngine:
         - facts/ is strictly human-managed; if is_operator_human is False, editing facts is blocked.
         """
         if req.doc_type == WikiDocumentType.FACT and not is_operator_human:
-            raise PermissionError("Agents are strictly prohibited from mutating wiki/facts/ documents.")
+            raise PermissionError(
+                "Agents are strictly prohibited from mutating wiki/facts/ documents."
+            )
 
         subdir = self._get_doc_dir(account_id, req.doc_type)
         fname = req.filename if req.filename.endswith(".md") else f"{req.filename}.md"
@@ -321,9 +323,7 @@ class LLMWikiEngine:
 
         return self.get_document(account_id, rel_path)
 
-    def search(
-        self, account_id: str, query: str, limit: int = 5
-    ) -> list[WikiSearchHit]:
+    def search(self, account_id: str, query: str, limit: int = 5) -> list[WikiSearchHit]:
         """Hybrid search across title, content, tags (FTS5 + sub-string fallback for CJK)."""
         sanitized = re.sub(r"[^\w\u4e00-\u9fa5]+", " ", query).strip()
         if not sanitized:

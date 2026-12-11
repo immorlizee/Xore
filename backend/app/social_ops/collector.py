@@ -309,9 +309,7 @@ class MultiSourceCollector:
             )
             if slot_check.allowed:
                 try:
-                    digest = self._ocr.summarize_post_screen(
-                        effective_serial, platform=platform
-                    )
+                    digest = self._ocr.summarize_post_screen(effective_serial, platform=platform)
                     screen_digest = digest
 
                     # Captcha / risk warning check -> triggers immediate Layer 5 Circuit Breaker
@@ -362,8 +360,7 @@ class MultiSourceCollector:
                                     platform,
                                     CircuitBreakerTripRequest(
                                         reason=CircuitTripReason.CAPTCHA_OR_WARNING,
-                                        detail=next_digest.risk_warning_detail
-                                        or "滑动后触发风控",
+                                        detail=next_digest.risk_warning_detail or "滑动后触发风控",
                                         device_serial=effective_serial,
                                     ),
                                 )

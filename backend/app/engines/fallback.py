@@ -111,7 +111,7 @@ class FallbackControlEngine(ControlEngine):
                 action_type=ActionType.THINK,
                 description=(
                     f"[视觉兜底接管] {primary_error_reason} → "
-                    "正在串行切换至视觉引擎 (768px 极速流)..."
+                    "正在串行兜底切换至视觉引擎 (768px 极速流)..."
                 ),
                 timestamp=datetime.now(UTC),
             )

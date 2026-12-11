@@ -121,9 +121,7 @@ class SocialOpsServices:
                 storage_path=data_root / "social_memory_hub.json"
             )
             self.ocr = OCRAccelerator()
-            self.notifiers = SocialNotifierHub(
-                storage_path=data_root / "social_notifiers.json"
-            )
+            self.notifiers = SocialNotifierHub(storage_path=data_root / "social_notifiers.json")
             self.collector = MultiSourceCollector(
                 sandbox=self.sandbox,
                 ledger=self.ledger,
@@ -729,9 +727,6 @@ def get_wiki_document(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-
-
-
 @social_ops_router.post(
     "/accounts/{account_id}/wiki/doc",
     response_model=WikiDocDetail,
@@ -914,5 +909,3 @@ def apply_weekly_review(payload: WeeklyReviewApplyRequest) -> dict[str, bool]:
         return {"success": ok}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-

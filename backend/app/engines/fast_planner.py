@@ -63,9 +63,7 @@ def _extract_json_dict(raw_text: str) -> dict[str, Any] | None:
         return None
 
 
-def _find_element_bounds(
-    elements: list[PrunedElement], x: int, y: int
-) -> Bounds | None:
+def _find_element_bounds(elements: list[PrunedElement], x: int, y: int) -> Bounds | None:
     for el in elements:
         x1, y1, x2, y2 = el.bounds
         if x1 <= x <= x2 and y1 <= y <= y2:
@@ -336,7 +334,7 @@ class FastTreePlannerEngine(ControlEngine):
                     ocr_items = await self._capture_fast_ocr(serial)
                     if ocr_items:
                         ocr_lines = [
-                            f"[OCR-{i + 1}] \"{it.text}\" ({it.center_x},{it.center_y})"
+                            f'[OCR-{i + 1}] "{it.text}" ({it.center_x},{it.center_y})'
                             for i, it in enumerate(ocr_items[:35])
                             if it.confidence >= 0.7
                         ]

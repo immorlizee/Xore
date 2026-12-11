@@ -94,9 +94,7 @@ class ControlledExecutionEngine:
         self._constitutions = constitutions
         self._wiki_engine = wiki_engine
         self._notifiers = notifiers
-        self._storage_path = (
-            storage_path or self._sandbox.base_dir.parent / "weekly_reports.json"
-        )
+        self._storage_path = storage_path or self._sandbox.base_dir.parent / "weekly_reports.json"
         self._fail_counters: dict[str, int] = {}  # account_id -> consecutive publish failures
 
     def execute_publish(self, req: PublishTaskRequest) -> PublishExecutionResult:
@@ -179,7 +177,9 @@ class ControlledExecutionEngine:
                 input_summary=f"title={req.title[:30]}, mode={req.channel_mode.value}",
                 output_summary=detail[:80],
                 confidence=0.95 if success else 0.30,
-                approval_mode=acc.approval_modes.get(TaskCategory.PUBLISH, ApprovalMode.MANUAL_APPROVAL),
+                approval_mode=acc.approval_modes.get(
+                    TaskCategory.PUBLISH, ApprovalMode.MANUAL_APPROVAL
+                ),
                 approved_by="operator" if success else None,
                 status="success" if success else "failed",
             )
@@ -220,7 +220,7 @@ class ControlledExecutionEngine:
                 # Trigger alert notification
                 try:
                     self._notifiers.send_message(
-                        f"🚨【高优投诉预警】账号 {req.account_id} 收到可能涉及维权/负面评论: \"{req.raw_text}\"，已永久锁死人工接管！"
+                        f'🚨【高优投诉预警】账号 {req.account_id} 收到可能涉及维权/负面评论: "{req.raw_text}"，已永久锁死人工接管！'
                     )
                 except Exception:
                     pass

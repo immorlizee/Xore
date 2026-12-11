@@ -186,7 +186,9 @@ class QAGatekeeperAgent:
         for c in found_cliches:
             suggested_rewrite = re.sub(re.escape(c), "", suggested_rewrite, flags=re.IGNORECASE)
         for w in found_forbidden:
-            suggested_rewrite = re.sub(re.escape(w), "【已修正】", suggested_rewrite, flags=re.IGNORECASE)
+            suggested_rewrite = re.sub(
+                re.escape(w), "【已修正】", suggested_rewrite, flags=re.IGNORECASE
+            )
 
         # Passing criterion: total_score >= 7.5 and no forbidden words
         passed = (total_score >= 7.5) and (len(found_forbidden) == 0)

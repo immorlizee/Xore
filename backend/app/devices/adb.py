@@ -828,8 +828,7 @@ class ADBManager(DeviceBridge):
         """Dump UI hierarchy XML via `uiautomator dump` (works even on FLAG_SECURE windows)."""
         remote_tmp = "/data/local/tmp/_xore_ui_dump.xml"
         shell_cmd = (
-            f"uiautomator dump {remote_tmp} >/dev/null 2>&1 && "
-            f"cat {remote_tmp}; rm -f {remote_tmp}"
+            f"uiautomator dump {remote_tmp} >/dev/null 2>&1 && cat {remote_tmp}; rm -f {remote_tmp}"
         )
         out = self._run_device_shell(serial, [shell_cmd])
         if "<hierarchy" in out:

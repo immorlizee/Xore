@@ -228,8 +228,7 @@ class ScorerAgent:
                     f"（匹配赛道: {', '.join(matched_topics[:2])}）" if matched_topics else ""
                 )
                 verdict = (
-                    f"评分 {total_score} ≥ {thresh}，符合人设调性与获客预期"
-                    f"{topic_str}，建议放行。"
+                    f"评分 {total_score} ≥ {thresh}，符合人设调性与获客预期{topic_str}，建议放行。"
                 )
             else:
                 reasons: list[str] = []
@@ -282,9 +281,7 @@ class ScorerAgent:
         """Evaluate signal, set its `score_card` and update `status`."""
         card = self.evaluate_signal(signal, threshold=threshold)
         status = (
-            SignalDecisionStatus.QUEUED_FOR_GATE
-            if card.passed
-            else SignalDecisionStatus.VETOED
+            SignalDecisionStatus.QUEUED_FOR_GATE if card.passed else SignalDecisionStatus.VETOED
         )
         return signal.model_copy(
             update={

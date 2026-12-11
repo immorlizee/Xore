@@ -87,9 +87,7 @@ class SocialCardRenderer:
             </div>
             """
 
-        subtitle_html = (
-            f'<div class="subtitle">{req.subtitle}</div>' if req.subtitle else ""
-        )
+        subtitle_html = f'<div class="subtitle">{req.subtitle}</div>' if req.subtitle else ""
         footer_html = (
             f'<div class="footer">{req.footer_text}</div>'
             if req.footer_text

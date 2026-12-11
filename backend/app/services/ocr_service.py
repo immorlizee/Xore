@@ -59,9 +59,7 @@ class OCRService:
                         cls_use_cuda=False,
                     )
                     # Verify whether RapidOCR actually kept CUDAExecutionProvider active
-                    det_providers = getattr(
-                        getattr(eng, "text_det", None), "infer", None
-                    )
+                    det_providers = getattr(getattr(eng, "text_det", None), "infer", None)
                     actual = (
                         det_providers.session.get_providers()
                         if det_providers is not None and hasattr(det_providers, "session")

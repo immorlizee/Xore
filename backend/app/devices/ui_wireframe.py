@@ -112,7 +112,7 @@ def synthesize_wireframe_from_xml(
             kind = "输入框" if editable else ("按钮" if clickable else "文本")
             display_label = label or "未命名控件"
             summary_lines.append(
-                f"- [{kind}] \"{display_label}\" center=({cx}, {cy}) bounds=[{x1},{y1},{x2},{y2}]"
+                f'- [{kind}] "{display_label}" center=({cx}, {cy}) bounds=[{x1},{y1},{x2},{y2}]'
             )
 
     out = io.BytesIO()

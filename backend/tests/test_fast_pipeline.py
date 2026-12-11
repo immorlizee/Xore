@@ -67,7 +67,7 @@ def test_zero_llm_direct_tap_unique_guardrail() -> None:
     assert extract_direct_tap_target("打开微信然后搜索张三") is None
 
     xml = (
-        '<hierarchy>'
+        "<hierarchy>"
         '<node text="闲鱼" clickable="true" bounds="[600,1450][740,1600]" />'
         '<node text="购买" clickable="true" bounds="[800,800][1000,900]" />'
         '<node text="购买" clickable="true" bounds="[800,1200][1000,1300]" />'

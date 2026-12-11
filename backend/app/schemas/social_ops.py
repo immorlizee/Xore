@@ -160,9 +160,7 @@ class SocialAccount(BaseModel):
     niche: str = Field(default="通用赛道", max_length=120)
     enabled: bool = True
     binding: AccountDeviceBinding = Field(default_factory=AccountDeviceBinding)
-    approval_modes: dict[TaskCategory, ApprovalMode] = Field(
-        default_factory=default_approval_modes
-    )
+    approval_modes: dict[TaskCategory, ApprovalMode] = Field(default_factory=default_approval_modes)
     workspace_path: str | None = None
     constitution_version: int = 1
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -763,7 +761,9 @@ class PublishExecutionResult(BaseModel):
 
 class CommentIntentCategory(StrEnum):
     STANDARD_INTERACTION = "standard_interaction"  # 求链接/+1/高频常态求购 -> 多组轮换安全回复
-    COMPLAINT_OR_AFTER_SALES = "complaint_or_after_sales"  # 质疑/投诉/负面情绪/售后承诺 -> 永久锁死人工
+    COMPLAINT_OR_AFTER_SALES = (
+        "complaint_or_after_sales"  # 质疑/投诉/负面情绪/售后承诺 -> 永久锁死人工
+    )
     EXTERNAL_LEAD_MINING = "external_lead_mining"  # 外部他人评论区 -> 严禁蹭评，只读挖线索
 
 
@@ -817,5 +817,3 @@ class WeeklyReviewApplyRequest(BaseModel):
     apply_forbidden_words: list[str] = Field(default_factory=list)
     apply_ai_hallmarks: list[str] = Field(default_factory=list)
     operator_name: str = "operator"
-
-

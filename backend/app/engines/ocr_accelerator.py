@@ -333,7 +333,7 @@ class OCRAccelerator:
         rendered: list[str] = []
         for idx, ln in enumerate(lines[:max_lines], start=1):
             clean = ln.text.replace("\n", " ").strip()[:60]
-            rendered.append(f"[OCR#{idx}] \"{clean}\" ({ln.center_x},{ln.center_y})")
+            rendered.append(f'[OCR#{idx}] "{clean}" ({ln.center_x},{ln.center_y})')
         return "\n".join(rendered)
 
     def capture_device_frame(self, device_serial: str) -> bytes | None:

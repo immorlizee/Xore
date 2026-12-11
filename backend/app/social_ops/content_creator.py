@@ -113,9 +113,7 @@ class ContentCreationAgent:
             )
 
             status = (
-                CreationDraftStatus.QA_PASSED
-                if qa_res.passed
-                else CreationDraftStatus.QA_REJECTED
+                CreationDraftStatus.QA_PASSED if qa_res.passed else CreationDraftStatus.QA_REJECTED
             )
 
             variant = CreationDraftVariant(

@@ -67,6 +67,7 @@ def parse_standalone_ddremote_serial(serial: str) -> tuple[str, int] | None:
     except ValueError:
         return None
 
+
 _DEFAULT_TRANSPORT_CONFIG_PATH = (
     Path(__file__).resolve().parents[2] / "data" / "transport_config.json"
 )
