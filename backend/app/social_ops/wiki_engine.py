@@ -26,6 +26,10 @@ from app.schemas.social_ops import (
     WikiDocumentType,
     WikiSearchHit,
 )
+from app.social_ops.external_wiki_client import (
+    EXTERNAL_PATH_PREFIX,
+    ExternalLLMWikiClient,
+)
 from app.social_ops.workspace_sandbox import AccountWorkspaceSandbox
 
 _WIKILINK_PATTERN = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
@@ -35,8 +39,13 @@ _FRONTMATTER_PATTERN = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 class LLMWikiEngine:
     """Manages markdown wiki docs and SQLite FTS5 fulltext search per workspace."""
 
-    def __init__(self, sandbox: AccountWorkspaceSandbox) -> None:
+    def __init__(
+        self,
+        sandbox: AccountWorkspaceSandbox,
+        external_client: ExternalLLMWikiClient | None = None,
+    ) -> None:
         self._sandbox = sandbox
+        self._external_client = external_client
         self._db_file = self._sandbox.base_dir.parent / "wiki_fts5.sqlite3"
         self._init_fts5()
 
@@ -235,9 +244,16 @@ class LLMWikiEngine:
                     read_only=r["doc_type"] == WikiDocumentType.FACT.value,
                 )
             )
+        if self._external_client is not None and self._external_client.is_enabled:
+            if doc_type in (None, WikiDocumentType.FACT):
+                results.extend(self._external_client.list_documents())
+
         return results
 
     def get_document(self, account_id: str, relative_path: str) -> WikiDocDetail:
+        if relative_path.startswith(EXTERNAL_PATH_PREFIX) and self._external_client is not None:
+            return self._external_client.get_document(relative_path)
+
         wiki_root = self._sandbox.get_dir(account_id, "wiki")
         full_path = (wiki_root / relative_path).resolve()
         self._sandbox.ensure_safe_path(full_path)
@@ -392,6 +408,12 @@ class LLMWikiEngine:
                         )
                 except Exception:
                     continue
+
+        # 3. Fuse external nashsu/llm_wiki hybrid search (keyword + vector + graph) when enabled
+        if self._external_client is not None and self._external_client.is_enabled:
+            for ext_hit in self._external_client.search(query, limit=limit):
+                if ext_hit.doc_id not in hits:
+                    hits[ext_hit.doc_id] = ext_hit
 
         sorted_hits = sorted(hits.values(), key=lambda h: h.rank)
         return sorted_hits[:limit]

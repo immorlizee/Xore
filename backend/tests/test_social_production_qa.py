@@ -239,3 +239,54 @@ def test_content_creator_draft_flow(test_app):
     updated = update_res.json()
     assert updated["status"] == CreationDraftStatus.OPERATOR_EDITED.value
     assert "运营者人工精修" in updated["body_text"]
+
+
+def test_external_llm_wiki_integration(test_app, tmp_path: Path):
+    _, services, client = test_app
+
+    # Create dummy external project dir with a markdown file
+    ext_proj_dir = tmp_path / "mock_llm_wiki_project"
+    ext_proj_dir.mkdir(parents=True, exist_ok=True)
+    doc_file = ext_proj_dir / "external_spec.md"
+    doc_file.write_text("# 外部规格书\n\n这是来自 nashsu/llm_wiki 的规格说明。\n", encoding="utf-8")
+
+    # Update config via client API
+    cfg_res = client.put(
+        "/api/v1/social/wiki/external/config",
+        json={
+            "enabled": True,
+            "base_url": "http://127.0.0.1:19828",
+            "api_token": "fda88slBYVd8uHxJ94HLLH12psrLu1TwI9GR1y2Gk6A",
+            "project_id": "test_pid",
+        },
+    )
+    assert cfg_res.status_code == 200
+    data = cfg_res.json()
+    assert data["config"]["enabled"] is True
+    assert data["config"]["has_token"] is True
+
+    # Manually configure mock project root in client for path resolution
+    services.external_wiki._cached_project_root = ext_proj_dir
+
+    # 1. Path traversal protection
+    with pytest.raises(PermissionError):
+        services.external_wiki.get_document("external:../../sensitive.txt")
+
+    # 2. Reading a valid external doc
+    detail = services.external_wiki.get_document("external:external_spec.md")
+    assert detail.read_only is True
+    assert "外部规格书" in detail.content
+    assert detail.doc_type == WikiDocumentType.FACT
+
+    # 3. Reading through wiki engine
+    acc = services.registry.create_account(
+        SocialAccountCreateRequest(
+            platform=SocialPlatform.XIAOHONGSHU,
+            account_alias="test_ext_wiki_acc",
+            handle="test_ext_wiki_acc",
+            display_name="外部Wiki账号",
+        )
+    )
+    wiki_doc = services.wiki.get_document(acc.account_id, "external:external_spec.md")
+    assert wiki_doc.title == "external_spec"
+    assert "外部规格书" in wiki_doc.content

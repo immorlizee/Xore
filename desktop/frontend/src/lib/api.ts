@@ -901,6 +901,43 @@ export async function searchWikiDocs(
   return (await res.json()) as import("../types/api").WikiSearchHit[];
 }
 
+export async function fetchExternalWikiStatus(
+  baseUrl: string,
+): Promise<import("../types/api").ExternalWikiStatusResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/social/wiki/external/config`);
+  if (!res.ok) throw new Error(await parseApiError(res, "获取外部LLM Wiki配置失败"));
+  return (await res.json()) as import("../types/api").ExternalWikiStatusResponse;
+}
+
+export async function updateExternalWikiConfig(
+  baseUrl: string,
+  payload: Partial<{
+    enabled: boolean;
+    base_url: string;
+    api_token: string;
+    project_id: string;
+    timeout_sec: number;
+  }>,
+): Promise<import("../types/api").ExternalWikiStatusResponse> {
+  const res = await fetch(`${baseUrl}/api/v1/social/wiki/external/config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "更新外部LLM Wiki配置失败"));
+  return (await res.json()) as import("../types/api").ExternalWikiStatusResponse;
+}
+
+export async function testExternalWikiConnection(
+  baseUrl: string,
+): Promise<import("../types/api").ExternalWikiHealth> {
+  const res = await fetch(`${baseUrl}/api/v1/social/wiki/external/test`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "测试外部LLM Wiki连接失败"));
+  return (await res.json()) as import("../types/api").ExternalWikiHealth;
+}
+
 export async function fetchAccountMemories(
   baseUrl: string,
   accountId: string,

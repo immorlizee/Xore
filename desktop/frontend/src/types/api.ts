@@ -818,6 +818,32 @@ export interface WikiSearchHit {
   rank: number;
 }
 
+export interface ExternalWikiConfig {
+  enabled: boolean;
+  base_url: string;
+  has_token: boolean;
+  token_masked: string;
+  project_id: string;
+  timeout_sec: number;
+}
+
+export interface ExternalWikiHealth {
+  reachable: boolean;
+  version: string;
+  status: string;
+  mcp_enabled: boolean;
+  current_project_id: string;
+  current_project_name: string;
+  current_project_path: string;
+  projects: Array<{ id: string; name: string; path: string; current: boolean }>;
+  error: string | null;
+}
+
+export interface ExternalWikiStatusResponse {
+  config: ExternalWikiConfig;
+  health: ExternalWikiHealth | null;
+}
+
 export interface MemoryItem {
   memory_id: string;
   account_id: string;

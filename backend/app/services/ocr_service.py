@@ -51,6 +51,11 @@ class OCRService:
             self.providers = list(ort.get_available_providers())
             has_cuda = "CUDAExecutionProvider" in self.providers
             if has_cuda:
+                if hasattr(ort, "preload_dlls"):
+                    try:
+                        ort.preload_dlls(cuda=True, cudnn=True, msvc=True)
+                    except Exception:
+                        pass
                 try:
                     eng = RapidOCR(
                         use_cls=False,

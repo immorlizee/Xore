@@ -11,10 +11,11 @@
 - **项目名称**：`Xore`
 - **GitHub MCP & 远端**：已绑定 `origin` → `https://github.com/immorlizee/Xore.git`。
 - **Gitee MCP & 远端**：已绑定 `gitee` → `https://gitee.com/immorlizee/Xore.git`。
-- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，局域网无线端点 `192.168.31.178:5555` 实测在线 `device`；真机截屏 + RapidOCR-ONNX 读屏解析端到端耗时约 `717.4ms`，无感降级 `CPUExecutionProvider`）。
+- **固定开发真机**：`c4afe37a`（`Redmi_K30_Pro` / `lmi`，Android 11，分辨率 `1080x2400`，局域网无线端点 `192.168.31.178:5555` 实测在线 `device`；RapidOCR-ONNX 已在本机 RTX 4070 Ti SUPER 上启用 `CUDAExecutionProvider`，无降级）。
 - **本机 Tailscale 环境**：检测到 Windows 客户端 `C:\Program Files\Tailscale\tailscale.exe`（`v1.94.2`），未登录/启动中（`NoState`）状态下实测自动软降级（`degraded=True`），零阻塞 USB 与局域网无线 ADB。
 - **Python 后端环境**：`backend/.venv`（Python 3.12.10）已就绪，`ruff check backend` 0 错误（除长注释外通过所有严格检查），Social Ops 全量测试套件（感知采集 + 选题评分 + 知识库 FTS5 + Mem0 记忆 + 独立质检 + 受控发布 + 评论意图路由 + 周度复盘反写）**39/39** 全绿通过。
 - **前端与桌面端环境**：`desktop/electron/{main,preload,tray-manager}.cjs` 通过 `node --check` 0 错误；`desktop/frontend` 执行 `tsc -b && vite build` 0 错误通过，已更新 `desktop/frontend/dist` 供 Electron 与 FastAPI Browser-only 模式双栖复用。
+- **运维与控制脚本**：根目录新增双击即用的 `start.bat`、`stop.bat`、`restart.bat` 及 `start-browser.bat`，底层由 `scripts/{start,stop,restart}.ps1` 提供进程管理与健康自检能力。
 
 ---
 
@@ -28,6 +29,7 @@
 - [x] **Phase D（M2）— 只读感知闭环：RapidOCR 加速、多源采集与选题评分闸门**
 - [x] **Phase E（M3）— 生产与质检车间：LLM Wiki 知识库、Mem0 记忆与独立质检打回**：
   - [x] 落地 `LLMWikiEngine`：带 YAML Frontmatter 与 `[[双向链接]]` 的 Markdown 本地知识库；`wiki/facts/` 对 Agent 严格只读（杜绝价格/规格幻觉），`wiki/insights/` 沉淀爆款拆解与 FAQ，结合 Python `SQLite FTS5` 全文索引与 CJK 混合检索；
+  - [x] 落地 `ExternalLLMWikiClient`：无缝连接本地部署的 `nashsu/llm_wiki`（`http://127.0.0.1:19828`），支持 Bearer Token 自动鉴权、项目自动发现、文件树拉取、LanceDB 向量 + 知识图谱混合检索与只读正文读取注入，且具备沙箱路径防越界保护与离线软降级；
   - [x] 落地 `LocalEmbeddedMemoryHub`：兼容开源 `Mem0` 本地嵌入式模式与原生 Token 匹配降级，用于跨周期记录运营者文风偏好与买家沟通记忆；
   - [x] 落地 `SocialCardRenderer`：内置小红书标准 3:4（1080x1440）HTML/CSS 高品质卡片渲染器（极简、醒目对比、温暖生活风、科技黑），无动态 `exec`；
   - [x] 落地 `QAGatekeeperAgent`：多维质检（广告法极限词、平台违禁词、AI腔套话过滤、事实一致性比对），`< 7.5` 分打回并输出修正建议；

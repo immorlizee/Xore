@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 
 from app.engines.ocr_accelerator import OCRAccelerator, evaluate_own_7d_metrics
 from app.schemas.social_ops import (
@@ -84,6 +85,7 @@ from app.social_ops.constitution import (
 )
 from app.social_ops.content_creator import ContentCreationAgent
 from app.social_ops.execution_engine import ControlledExecutionEngine
+from app.social_ops.external_wiki_client import ExternalLLMWikiClient
 from app.social_ops.memory_hub import LocalEmbeddedMemoryHub
 from app.social_ops.morning_gate import MorningSelectionGate
 from app.social_ops.notifiers import SocialNotifierHub
@@ -138,7 +140,10 @@ class SocialOpsServices:
                 notifiers=self.notifiers,
                 storage_path=data_root / "morning_gate_batches.json",
             )
-            self.wiki = LLMWikiEngine(self.sandbox)
+            self.external_wiki = ExternalLLMWikiClient(
+                storage_path=data_root / "external_wiki_config.json"
+            )
+            self.wiki = LLMWikiEngine(self.sandbox, external_client=self.external_wiki)
             self.cards = SocialCardRenderer(self.sandbox)
             self.qa = QAGatekeeperAgent(self.constitutions, self.wiki)
             self.creator = ContentCreationAgent(
@@ -189,7 +194,8 @@ class SocialOpsServices:
                 ledger=self.ledger,
                 notifiers=self.notifiers,
             )
-            self.wiki = LLMWikiEngine(self.sandbox)
+            self.external_wiki = ExternalLLMWikiClient()
+            self.wiki = LLMWikiEngine(self.sandbox, external_client=self.external_wiki)
             self.cards = SocialCardRenderer(self.sandbox)
             self.qa = QAGatekeeperAgent(self.constitutions, self.wiki)
             self.creator = ContentCreationAgent(
@@ -909,3 +915,87 @@ def apply_weekly_review(payload: WeeklyReviewApplyRequest) -> dict[str, bool]:
         return {"success": ok}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# =====================================================================
+# External LLM Wiki Bridge (nashsu/llm_wiki)
+# =====================================================================
+
+
+class ExternalWikiConfigUpdate(BaseModel):
+    enabled: bool | None = None
+    base_url: str | None = None
+    api_token: str | None = None
+    project_id: str | None = None
+    timeout_sec: float | None = None
+
+
+@social_ops_router.get("/wiki/external/config")
+def get_external_wiki_config() -> dict[str, Any]:
+    client = services.external_wiki
+    health = client.check_health() if client.is_enabled else None
+    return {
+        "config": client.config.to_public_dict(),
+        "health": (
+            {
+                "reachable": health.reachable,
+                "version": health.version,
+                "status": health.status,
+                "mcp_enabled": health.mcp_enabled,
+                "current_project_id": health.current_project_id,
+                "current_project_name": health.current_project_name,
+                "current_project_path": health.current_project_path,
+                "projects": health.projects,
+                "error": health.error,
+            }
+            if health is not None
+            else None
+        ),
+    }
+
+
+@social_ops_router.put("/wiki/external/config")
+def update_external_wiki_config(payload: ExternalWikiConfigUpdate) -> dict[str, Any]:
+    client = services.external_wiki
+    client.update_config(
+        enabled=payload.enabled,
+        base_url=payload.base_url,
+        api_token=payload.api_token,
+        project_id=payload.project_id,
+        timeout_sec=payload.timeout_sec,
+    )
+    health = client.check_health() if client.is_enabled else None
+    return {
+        "config": client.config.to_public_dict(),
+        "health": (
+            {
+                "reachable": health.reachable,
+                "version": health.version,
+                "status": health.status,
+                "mcp_enabled": health.mcp_enabled,
+                "current_project_id": health.current_project_id,
+                "current_project_name": health.current_project_name,
+                "current_project_path": health.current_project_path,
+                "projects": health.projects,
+                "error": health.error,
+            }
+            if health is not None
+            else None
+        ),
+    }
+
+
+@social_ops_router.post("/wiki/external/test")
+def test_external_wiki_connection() -> dict[str, Any]:
+    health = services.external_wiki.check_health()
+    return {
+        "reachable": health.reachable,
+        "version": health.version,
+        "status": health.status,
+        "mcp_enabled": health.mcp_enabled,
+        "current_project_id": health.current_project_id,
+        "current_project_name": health.current_project_name,
+        "current_project_path": health.current_project_path,
+        "projects": health.projects,
+        "error": health.error,
+    }

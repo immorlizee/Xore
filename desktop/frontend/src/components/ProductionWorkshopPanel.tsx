@@ -11,6 +11,7 @@ import {
   TrendingUp,
   RotateCcw,
   Plus,
+  Link2,
 } from "lucide-react";
 import {
   CreationDraftVariant,
@@ -19,6 +20,7 @@ import {
   SocialAccount,
   WeeklyReviewReport,
   MemoryItem,
+  ExternalWikiStatusResponse,
 } from "../types/api";
 import {
   fetchWikiDocs,
@@ -31,6 +33,9 @@ import {
   executePublish,
   generateWeeklyReview,
   applyWeeklyReview,
+  fetchExternalWikiStatus,
+  updateExternalWikiConfig,
+  testExternalWikiConnection,
 } from "../lib/api";
 
 interface ProductionWorkshopPanelProps {
@@ -66,6 +71,10 @@ export const ProductionWorkshopPanel: React.FC<ProductionWorkshopPanelProps> = (
   const [wikiType, setWikiType] = useState<"fact" | "insight">("fact");
   const [wikiContent, setWikiContent] = useState("");
 
+  // External LLM Wiki (nashsu/llm_wiki)
+  const [extWikiStatus, setExtWikiStatus] = useState<ExternalWikiStatusResponse | null>(null);
+  const [extWikiConnecting, setExtWikiConnecting] = useState(false);
+
   // Memory Form
   const [memSubject, setMemSubject] = useState("operator_preference");
   const [memContent, setMemContent] = useState("");
@@ -76,14 +85,16 @@ export const ProductionWorkshopPanel: React.FC<ProductionWorkshopPanelProps> = (
     setLoading(true);
     setMessage(null);
     try {
-      const [dList, wList, mList] = await Promise.all([
+      const [dList, wList, mList, extStatus] = await Promise.all([
         fetchAccountDrafts(baseUrl, selectedAccountId).catch(() => []),
         fetchWikiDocs(baseUrl, selectedAccountId).catch(() => []),
         fetchAccountMemories(baseUrl, selectedAccountId).catch(() => []),
+        fetchExternalWikiStatus(baseUrl).catch(() => null),
       ]);
       setDrafts(dList);
       setWikiDocs(wList);
       setMemories(mList);
+      setExtWikiStatus(extStatus);
     } catch (err) {
       setMessage(`加载数据失败: ${(err as Error).message}`);
     } finally {
@@ -429,7 +440,97 @@ export const ProductionWorkshopPanel: React.FC<ProductionWorkshopPanelProps> = (
 
         {/* Tab 2: LLM Wiki */}
         {activeTab === "wiki" && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="space-y-4">
+            {/* External Wiki Bridge Card */}
+            <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center space-x-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
+                  <Link2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <span className="text-sm font-bold text-slate-800">
+                      本地 nashsu/llm_wiki 知识中枢桥接
+                    </span>
+                    {extWikiStatus?.health?.reachable ? (
+                      <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        ● 已连接 v{extWikiStatus.health.version}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                        ○ 未连接 / 离线
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {extWikiStatus?.health?.reachable ? (
+                      <>
+                        当前项目: <span className="font-semibold text-slate-700">{extWikiStatus.health.current_project_name}</span>{" "}
+                        ({extWikiStatus.health.current_project_id.slice(0, 8)}...) · 混合检索与只读事实自动注入
+                      </>
+                    ) : (
+                      <>端点: {extWikiStatus?.config.base_url || "http://127.0.0.1:19828"} (支持通过 Token 自动发现项目与文档)</>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center space-x-2">
+                <button
+                  onClick={async () => {
+                    setExtWikiConnecting(true);
+                    try {
+                      const res = await testExternalWikiConnection(baseUrl);
+                      if (res.reachable) {
+                        const status = await fetchExternalWikiStatus(baseUrl);
+                        setExtWikiStatus(status);
+                        setMessage(`已成功连接 nashsu/llm_wiki: 项目「${res.current_project_name}」`);
+                        if (selectedAccountId) {
+                          const wList = await fetchWikiDocs(baseUrl, selectedAccountId);
+                          setWikiDocs(wList);
+                        }
+                      } else {
+                        setMessage(`连接失败: ${res.error || "未知原因"}`);
+                      }
+                    } catch (e) {
+                      setMessage(`测试连接出错: ${(e as Error).message}`);
+                    } finally {
+                      setExtWikiConnecting(false);
+                    }
+                  }}
+                  disabled={extWikiConnecting}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {extWikiConnecting ? "检测中..." : "测试连接 / 刷新"}
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!extWikiStatus) return;
+                    const nextEnabled = !extWikiStatus.config.enabled;
+                    try {
+                      const updated = await updateExternalWikiConfig(baseUrl, { enabled: nextEnabled });
+                      setExtWikiStatus(updated);
+                      setMessage(nextEnabled ? "已启用外部 LLM Wiki 桥接" : "已停用外部 LLM Wiki 桥接");
+                      if (selectedAccountId) {
+                        const wList = await fetchWikiDocs(baseUrl, selectedAccountId);
+                        setWikiDocs(wList);
+                      }
+                    } catch (e) {
+                      setMessage(`切换状态失败: ${(e as Error).message}`);
+                    }
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white shadow-sm ${
+                    extWikiStatus?.config.enabled
+                      ? "bg-amber-600 hover:bg-amber-700"
+                      : "bg-indigo-600 hover:bg-indigo-700"
+                  }`}
+                >
+                  {extWikiStatus?.config.enabled ? "停用外部桥接" : "启用外部桥接"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Left Doc List */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="text-sm font-bold text-slate-800 mb-4 flex items-center justify-between">
@@ -548,6 +649,7 @@ export const ProductionWorkshopPanel: React.FC<ProductionWorkshopPanelProps> = (
               </div>
             </div>
           </div>
+        </div>
         )}
 
         {/* Tab 3: Mem0 Memory Hub */}
